@@ -1,5 +1,5 @@
 # =======================================================
-# MR60-PRESENCE-COMMON v1.20 - shared package for the Seeed MR60BHA2 mmWave kits
+# MR60-PRESENCE-COMMON v1.21 - shared package for the Seeed MR60BHA2 mmWave kits
 # (XIAO ESP32-C6 + MR60BHA2 60 GHz radar + BH1750 lux + 1x WS2812)
 #
 # Each device's yaml sets substitutions and includes this file:
@@ -46,6 +46,13 @@
 #     raw value stays bit-identical for 3 min (2026-10-30 21:38-21:56 the
 #     module froze repeating breath 22.33 / 65.5 cm on an empty loft) -> Occupied
 #     cleared, radar reset automatically, retried every 5 min while stuck.
+#   * v1.21 (2026-12-01): idle exit track. In Office 1 the user left the desk at 00:01 and the track froze at
+#     2.64 m (past Exit zone, no approach burst, so the v1.19 rule never fired); Occupied held 9 h until a reboot,
+#     and again after the 08:09 exit. A seated worker also freezes the track (22:58-00:01, 63 min) but the room's
+#     other motion sensor keeps seeing them. New "Idle timeout" (min, default 30, 0 = off): a track frozen that long
+#     while the helper motion sensor (the device yaml feeds helper_on from HA) has seen nothing for as long is an
+#     exit track - Occupied off, Exit track on, radar reset, as v1.19/v1.20. Without a helper (none set, HA not
+#     connected) or with a helper stuck on, a track frozen 4x Idle timeout (2 h) counts the same.
 #   * v1.20 (2026-11-09): an exit track now also RESETS the radar module (at most once per 5 min). The frozen track
 #     blinds the module: the 11-08 23:54 exit track held bit-for-bit for 17 h, a person in the TV loft 16:57-17:21 on
 #     11-09 (Meross) was never reported, and when they left the track jumped 5.7 cm (1.49 -> 1.55 m, no movement
@@ -292,6 +299,18 @@ globals:
     type: float
     restore_value: no
     initial_value: '0'
+  - id: helper_on             # v1.21: other motion sensor in the room (device yaml sets it from HA), none = never set
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: helper_set            # v1.21: true once the device yaml has delivered a helper state
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: helper_last_ms        # v1.21: last moment the helper showed motion
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
   - id: exit_ghost            # v1.19: frozen track judged to be someone who walked out - ignored until it changes
     type: bool
     restore_value: no
@@ -356,6 +375,18 @@ globals:
 # TUNING (numbers survive reboots; set them from HA)
 # -------------------------------------------------------
 number:
+  - platform: template
+    id: idle_timeout             # v1.21
+    name: "Idle timeout"
+    icon: mdi:timer-sand-complete
+    unit_of_measurement: min
+    min_value: 0
+    max_value: 240
+    step: 5
+    initial_value: 30
+    restore_value: true
+    optimistic: true
+    entity_category: config
   - platform: template
     id: exit_hold
     name: "Exit hold"
@@ -586,18 +617,26 @@ interval:
             return;
           }
           float latch = id(prev_raw_d);
+          uint32_t now = millis();
+          bool helper_live = id(helper_set) && api::global_api_server != nullptr && api::global_api_server->is_connected();
+          if (id(helper_on) && helper_live) id(helper_last_ms) = now;
           if (!id(occupied).state || !id(radar_raw).state || id(last_change_ms) == 0 || latch <= 0.0f) return;
-          uint32_t now = millis(), frozen = now - id(last_change_ms);
+          uint32_t frozen = now - id(last_change_ms);
           if (frozen < (uint32_t) (id(exit_hold).state * 1000.0f)) return;
           float zone = id(exit_zone).state * 100.0f;
           int32_t after_move = (int32_t) (id(last_change_ms) - id(last_move_ms));
           bool moved_in = id(last_move_ms) != 0 && after_move >= 0 && after_move <= 10000;
           bool near = latch < fminf(100.0f, zone);
           bool toward = moved_in && latch < zone && id(burst_from_d) - latch >= 10.0f;
-          if (!near && !toward) return;
+          // v1.21: frozen for Idle timeout with the helper quiet as long, or 4x Idle timeout whatever the helper says
+          uint32_t idle_ms = (uint32_t) (id(idle_timeout).state * 60000.0f);
+          bool idle = idle_ms > 0 && (frozen >= 4 * idle_ms ||
+                      (helper_live && !id(helper_on) && frozen >= idle_ms && now - id(helper_last_ms) >= idle_ms));
+          if (!near && !toward && !idle) return;
           id(exit_ghost) = true; id(ghost_d) = latch; id(exit_track).publish_state(true);
           ESP_LOGI("radar", "exit track: frozen %lu s at %.0f cm (%s, burst from %.0f cm) - Occupied cleared until it changes",
-                   (unsigned long) (frozen / 1000), latch, near ? "under 1 m" : "moved toward the sensor", id(burst_from_d));
+                   (unsigned long) (frozen / 1000), latch,
+                   near ? "under 1 m" : toward ? "moved toward the sensor" : "no motion in the room", id(burst_from_d));
           id(occupied).publish_state(false);
           // v1.20: flush the frozen track so the module can see the next person (rate-limited: a reflection that
           // comes straight back after a reset must not loop reset -> acquire -> exit track -> reset)

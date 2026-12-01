@@ -1,4 +1,4 @@
-# NU-Presence-1 (Dining Room) - device-specific values only.
+# NU-Presence-1 (Office 1) - device-specific values only.
 # All logic lives in common/mr60-presence-common.yaml (edit that to change every unit).
 # API key and AP password came from the dashboard wizard stub (nu-presence-1.yaml.bak_wizard_20261030).
 substitutions:
@@ -11,3 +11,14 @@ packages:
   wifi_diag: !include common/wifi-diag.yaml   # BSSID / Access Point / reconnects / TX power (2026-11-07)
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
   mr60_common: !include common/mr60-presence-common.yaml
+# v1.21 helper for the idle exit track: the office Ecobee sensor's motion (HomeKit, local)
+binary_sensor:
+  - platform: homeassistant
+    id: helper_motion
+    entity_id: binary_sensor.office_1_ecobee_homekit_motion
+    internal: true
+    on_state:
+      - lambda: |-
+          id(helper_set) = true;
+          id(helper_on) = x;
+          if (x) id(helper_last_ms) = millis();
