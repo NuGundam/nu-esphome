@@ -1,5 +1,5 @@
 # =======================================================
-# MR60-PRESENCE-COMMON v1.22 - shared package for the Seeed MR60BHA2 mmWave kits
+# MR60-PRESENCE-COMMON v1.23 - shared package for the Seeed MR60BHA2 mmWave kits
 # (XIAO ESP32-C6 + MR60BHA2 60 GHz radar + BH1750 lux + 1x WS2812)
 #
 # Each device's yaml sets substitutions and includes this file:
@@ -50,6 +50,15 @@
 #     2.64 m (past Exit zone, no approach burst, so the v1.19 rule never fired); Occupied held 9 h until a reboot,
 #     and again after the 08:09 exit. A seated worker also freezes the track (22:58-00:01, 63 min) but the room's
 #     other motion sensor kept seeing them. v1.21 used that sensor (from HA) as a helper.
+#   * v1.23 (2026-12-01): person check + room types, so the timeout can be short. A frozen track looks the same for
+#     a ghost and for a still person, and a frozen track is nearly blind (11-09: a person in the loft 24 min never
+#     moved it), so waiting on it tells little. Now, after "Idle timeout" frozen, the unit ASKS: it resets the radar
+#     (a ghost is gone in ~5 s, v1.20) and holds Occupied for "Person check" minutes. A fresh module picks a person
+#     up as soon as they move a little -> "still there", nothing changed for HA. Nobody picked up -> Occupied off.
+#     Person check 0 = clear at Idle timeout without asking (v1.22). "Person tracking" text: Clear / Person /
+#     Person still / Checking / Left. Room types set Still hold + Idle timeout + Person check together:
+#     Hallway 30 s/5/2, Desk 60 s/15/10, Couch or TV 300 s/30/15, Bed 900 s/120/30 ("Room type" sensor, page buttons).
+#     Page (mr60_web.h v1.1) also fixes /set refusing Exit hold / Exit zone.
 #   * v1.22 (2026-12-01): the radar alone decides (the unit may move to another room). "Idle timeout" (min,
 #     default 90, 0 = off): a track frozen bit-for-bit that long is an exit track - Occupied off, Exit track on,
 #     radar reset, as v1.19/v1.20. Longest real still person seen: 63 min at the office desk, 27 min on the loft
@@ -300,6 +309,18 @@ globals:
     type: float
     restore_value: no
     initial_value: '0'
+  - id: probe_ms              # v1.23: person check running since (0 = none)
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: probe_dropped         # v1.23: the radar dropped its target after the check's reset
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: probe_d               # v1.23: distance (cm) of the frozen track being checked
+    type: float
+    restore_value: no
+    initial_value: '0'
   - id: exit_ghost            # v1.19: frozen track judged to be someone who walked out - ignored until it changes
     type: bool
     restore_value: no
@@ -365,14 +386,26 @@ globals:
 # -------------------------------------------------------
 number:
   - platform: template
-    id: idle_timeout             # v1.21, radar only since v1.22
+    id: idle_timeout             # v1.21, radar only since v1.22, starts the person check since v1.23
     name: "Idle timeout"
     icon: mdi:timer-sand-complete
     unit_of_measurement: min
     min_value: 0
     max_value: 720
     step: 5
-    initial_value: 90
+    initial_value: 15
+    restore_value: true
+    optimistic: true
+    entity_category: config
+  - platform: template
+    id: check_time               # v1.23
+    name: "Person check"
+    icon: mdi:account-question
+    unit_of_measurement: min
+    min_value: 0
+    max_value: 60
+    step: 1
+    initial_value: 10
     restore_value: true
     optimistic: true
     entity_category: config
@@ -568,6 +601,8 @@ interval:
             if (strcmp(c.k, "led") == 0) { if (c.v > 0.5f) id(presence_led).turn_on(); else id(presence_led).turn_off(); continue; }
             if (strcmp(c.k, "eh") == 0) { id(exit_hold).make_call().set_value(c.v).perform(); continue; }
             if (strcmp(c.k, "ez") == 0) { id(exit_zone).make_call().set_value(c.v).perform(); continue; }
+            if (strcmp(c.k, "it") == 0) { id(idle_timeout).make_call().set_value(c.v).perform(); continue; }
+            if (strcmp(c.k, "ck") == 0) { id(check_time).make_call().set_value(c.v).perform(); continue; }
             esphome::number::Number *n = strcmp(c.k, "cd") == 0 ? (esphome::number::Number *) id(clear_delay) : strcmp(c.k, "sh") == 0 ? (esphome::number::Number *) id(still_hold) :
               strcmp(c.k, "mr") == 0 ? (esphome::number::Number *) id(max_range) : strcmp(c.k, "lb") == 0 ? (esphome::number::Number *) id(led_blue_hold) : (esphome::number::Number *) id(dark_threshold);
             ESP_LOGI("mr60_web", "set %s = %g", c.k, c.v);
@@ -576,7 +611,10 @@ interval:
           uint32_t now = millis();
           int32_t gap = (int32_t) (id(last_seen_ms) - id(last_move_ms));
           MwState s{};
-          s.name = App.get_friendly_name().c_str(); s.st = id(radar_status).state.c_str(); s.vit = id(vitals).state.c_str(); s.ps = mw_still_preset(id(still_hold).state);
+          s.name = App.get_friendly_name().c_str(); s.st = id(radar_status).state.c_str(); s.vit = id(vitals).state.c_str(); s.ps = mw_room_preset(id(still_hold).state, id(idle_timeout).state, id(check_time).state);
+          s.trk = id(person_track).state.c_str(); s.it = id(idle_timeout).state; s.ck = id(check_time).state;
+          s.ckl = id(probe_ms) ? fmaxf(0.0f, id(check_time).state * 60.0f - (now - id(probe_ms)) / 1000.0f) : NAN;
+          s.fz = (id(radar_raw).state && id(last_change_ms)) ? (now - id(last_change_ms)) / 1000.0f : NAN;
           s.occ = id(occupied).state; s.mv = id(target_moving).state; s.raw = id(radar_target).state; s.brd = id(breathing).state; s.hung = id(hung); s.stat = id(stuck);
           s.off = id(radar_offline).state; s.dark = id(dark).state; s.led = id(presence_led).state; s.ledmv = id(led_moving).state;
           s.wm = id(last_move_ms) != 0 && gap >= 0 && gap < 5000;
@@ -590,9 +628,12 @@ interval:
   - interval: 1s
     then:
       - lambda: |-
-          const char *wp = mw_web_state(), *sp = mw_still_preset(id(still_hold).state);
+          const char *wp = mw_web_state(), *sp = mw_room_preset(id(still_hold).state, id(idle_timeout).state, id(check_time).state);
           if (id(web_page).state != wp) id(web_page).publish_state(wp);
           if (id(still_preset).state != sp) id(still_preset).publish_state(sp);
+          // v1.23 person tracking state (few changes a day: no counters in the text)
+          const char *tk = id(probe_ms) ? "Checking" : id(exit_ghost) ? "Left" : !id(occupied).state ? "Clear" : id(stuck) ? "Person still" : "Person";
+          if (id(person_track).state != tk) id(person_track).publish_state(tk);
   - interval: 10s
     then:
       - lambda: mw_start();
@@ -601,6 +642,27 @@ interval:
     then:
       - lambda: |-
           id(mv_last) = id(mv_peak); id(mv_peak) = 0;
+          // v1.23 person check: the radar was reset on a frozen track; Occupied is held while it looks again
+          if (id(probe_ms)) {
+            uint32_t pnow = millis(), el = pnow - id(probe_ms);
+            bool tg = id(radar_raw).state;
+            float pd = id(prev_raw_d);
+            if (!tg && el > 1500) id(probe_dropped) = true;
+            bool in_range = pd <= 0.0f || pd <= id(max_range).state * 100.0f;
+            bool back = tg && in_range && ((id(probe_dropped) && el > 5000) || (el > 10000 && pd > 0.0f && fabsf(pd - id(probe_d)) >= 1.0f));
+            if (back) {
+              ESP_LOGI("radar", "person check: still there (picked up again after %lu s at %.0f cm, was frozen at %.0f cm)", (unsigned long) (el / 1000), pd, id(probe_d));
+              id(probe_ms) = 0; id(last_seen_ms) = pnow;
+            } else if (el >= (uint32_t) (id(check_time).state * 60000.0f)) {
+              id(probe_ms) = 0;
+              id(occupied).publish_state(false);
+              if (tg && !id(probe_dropped)) {          // the reset did not drop it: ignore that track until it changes
+                id(exit_ghost) = true; id(ghost_d) = pd; id(exit_track).publish_state(true);
+              }
+              ESP_LOGI("radar", "person check: nobody picked up in %lu s - Occupied cleared%s", (unsigned long) (el / 1000), id(exit_ghost) ? " (track survived the reset, ignored)" : "");
+            }
+            return;
+          }
           if (id(exit_ghost)) {
             if (!id(radar_raw).state) { id(exit_ghost) = false; id(exit_track).publish_state(false); ESP_LOGI("radar", "exit track ended: radar dropped it"); }
             return;
@@ -619,6 +681,15 @@ interval:
           uint32_t idle_ms = (uint32_t) (id(idle_timeout).state * 60000.0f);
           bool idle = idle_ms > 0 && frozen >= idle_ms;
           if (!near && !toward && !idle) return;
+          // v1.23: Idle timeout alone = ask first (reset, hold Occupied, see whether somebody is picked up again)
+          if (!near && !toward && id(check_time).state >= 1.0f) {
+            if ((now - id(last_reset_ms)) <= 300000 || id(radar_reset).is_running()) return;   // reset not allowed yet: wait
+            id(probe_ms) = now; id(probe_dropped) = false; id(probe_d) = latch;
+            ESP_LOGI("radar", "person check: track frozen %lu s at %.0f cm - resetting the radar, holding Occupied %.0f min",
+                     (unsigned long) (frozen / 1000), latch, id(check_time).state);
+            id(radar_reset).execute();
+            return;
+          }
           id(exit_ghost) = true; id(ghost_d) = latch; id(exit_track).publish_state(true);
           ESP_LOGI("radar", "exit track: frozen %lu s at %.0f cm (%s, burst from %.0f cm) - Occupied cleared until it changes",
                    (unsigned long) (frozen / 1000), latch,
@@ -635,6 +706,7 @@ interval:
     then:
       - lambda: |-
           if (!id(occupied).state || id(last_seen_ms) == 0) return;
+          if (id(probe_ms)) return;                    // v1.23: a person check holds Occupied
           // v1.5: was the target moving when it was last seen? then it probably left
           int32_t gap = (int32_t) (id(last_seen_ms) - id(last_move_ms));
           bool was_moving = id(last_move_ms) != 0 && gap >= 0 && gap < 5000;
@@ -732,9 +804,15 @@ text_sensor:
     entity_category: diagnostic
     update_interval: never
   - platform: template
-    id: still_preset
-    name: "Still preset"
+    id: still_preset               # v1.23: room type (Still hold + Idle timeout + Person check), was "Still preset"
+    name: "Room type"
     icon: mdi:sofa
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: person_track               # v1.23
+    name: "Person tracking"
+    icon: mdi:account-search
     entity_category: diagnostic
     update_interval: never
 

@@ -1,6 +1,8 @@
 #pragma once
 // ─────────────────────────────────────────────────
-//  NU-Presence MR60BHA2 page  v1.0  (mr60_web.h)  2026-11-06
+//  NU-Presence MR60BHA2 page  v1.1  (mr60_web.h)  2026-12-01
+//  v1.1 (package v1.23): room type presets (Still hold + Idle timeout + Person check), person tracking state and
+//       check countdown, /set accepts eh / ez (it refused them) + it / ck.
 //
 //  An IDF httpd on port 8080, one embedded page, small JSON endpoints. Same shape as radar_web_2450.h.
 //
@@ -28,20 +30,20 @@
 
 struct MwState {
   bool occ, mv, raw, brd, hung, stat, off, dark, led, ledmv, wm, gh;
-  float d, t, br, hr, lux, seen, since, fps, pps, rs, up, rssi, cd, sh, mr, lb, dt, eh, ez, mvc;
-  const char *name, *st, *vit, *ps;
+  float d, t, br, hr, lux, seen, since, fps, pps, rs, up, rssi, cd, sh, mr, lb, dt, eh, ez, mvc, it, ck, ckl, fz;
+  const char *name, *st, *vit, *ps, *trk;
 };
 
 // which Still hold preset the number matches; the page matches this against its button text
-static const char *mw_still_preset(float v) {
-  if (std::isnan(v)) return "Custom";
-  switch ((int) lroundf(v)) {
-    case 30: return "Hallway 30 s";
-    case 60: return "Room 60 s";
-    case 300: return "Couch or TV 300 s";
-    case 900: return "Bed 900 s";
-    default: return "Custom";
-  }
+// v1.1: room types = Still hold s / Idle timeout min / Person check min (the page script has the same table)
+static const char *mw_room_preset(float sh, float it, float ck) {
+  if (std::isnan(sh) || std::isnan(it) || std::isnan(ck)) return "Custom";
+  int a = (int) lroundf(sh), b = (int) lroundf(it), c = (int) lroundf(ck);
+  if (a == 30 && b == 5 && c == 2) return "Hallway";
+  if (a == 60 && b == 15 && c == 10) return "Desk";
+  if (a == 300 && b == 30 && c == 15) return "Couch or TV";
+  if (a == 900 && b == 120 && c == 30) return "Bed";
+  return "Custom";
 }
 
 // 0 not started yet (70 s after boot), 1 serving, 2 httpd failed
@@ -49,7 +51,7 @@ static volatile int mw_page = 0;
 static const char *mw_web_state() { return mw_page == 1 ? "Ready" : mw_page == 2 ? "Failed" : "Starting"; }
 
 // snapshot: main loop -> httpd task
-static char mw_snap[1024] = "{}";
+static char mw_snap[1280] = "{}";
 static size_t mw_snap_len = 2;
 static portMUX_TYPE mw_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -62,13 +64,14 @@ static void mw_flag(std::string &o, const char *k, bool v) { o += "\""; o += k; 
 static void mw_str(std::string &o, const char *k, const char *v) { o += "\""; o += k; o += "\":\""; o += v; o += "\","; }
 
 static void mw_publish(const MwState &s) {
-  std::string o; o.reserve(760); o += "{";
+  std::string o; o.reserve(900); o += "{";
   mw_str(o, "name", s.name); mw_str(o, "ver", ESPHOME_VERSION); mw_str(o, "st", s.st); mw_str(o, "vit", s.vit); mw_str(o, "ps", s.ps);
   mw_flag(o, "occ", s.occ); mw_flag(o, "mv", s.mv); mw_flag(o, "raw", s.raw); mw_flag(o, "brd", s.brd); mw_flag(o, "hung", s.hung);
   mw_flag(o, "stat", s.stat); mw_flag(o, "off", s.off); mw_flag(o, "dark", s.dark); mw_flag(o, "led", s.led); mw_flag(o, "ledmv", s.ledmv); mw_flag(o, "wm", s.wm); mw_flag(o, "gh", s.gh);
   mw_num(o, "d", s.d); mw_num(o, "t", s.t); mw_num(o, "br", s.br); mw_num(o, "hr", s.hr); mw_num(o, "lux", s.lux); mw_num(o, "seen", s.seen); mw_num(o, "since", s.since);
   mw_num(o, "fps", s.fps); mw_num(o, "pps", s.pps); mw_num(o, "rs", s.rs); mw_num(o, "up", s.up); mw_num(o, "rssi", s.rssi);
   mw_num(o, "cd", s.cd); mw_num(o, "sh", s.sh); mw_num(o, "mr", s.mr); mw_num(o, "lb", s.lb); mw_num(o, "dt", s.dt); mw_num(o, "eh", s.eh); mw_num(o, "ez", s.ez); mw_num(o, "mvc", s.mvc);
+  mw_str(o, "trk", s.trk); mw_num(o, "it", s.it); mw_num(o, "ck", s.ck); mw_num(o, "ckl", s.ckl); mw_num(o, "fz", s.fz);
   o.back() = '}';
   if (o.size() >= sizeof mw_snap) return;
   taskENTER_CRITICAL(&mw_mux);
@@ -149,18 +152,23 @@ svg{display:block;width:100%}
 <h2>Occupied</h2><div class="card">
 <div class="row">
 <div><div class="mid" id="prS">&mdash;</div><div class="sub" id="prL">status</div></div>
-<div><div class="mid" id="phC">&mdash;</div><div class="sub">current preset</div></div>
+<div><div class="mid" id="phC">&mdash;</div><div class="sub">room type</div></div>
+<div><div class="mid" id="trk">&mdash;</div><div class="sub" id="trkL">person tracking</div></div>
 <label>Still hold s<input type="number" id="sh" min="10" max="900" step="10"></label>
+<label>Idle timeout min<input type="number" id="it" min="0" max="720" step="5"></label>
+<label>Person check min<input type="number" id="ck" min="0" max="60" step="1"></label>
 <label>Clear delay s<input type="number" id="cd" min="5" max="900" step="5"></label>
 <label>Exit hold s<input type="number" id="eh" min="10" max="600" step="10"></label>
 <label>Exit zone m<input type="number" id="ez" min="0.5" max="6" step="0.05"></label>
 </div>
-<div class="row" style="margin-top:10px"><span class="sub">Presets:</span>
-<button id="ph0">Hallway 30 s</button><button id="ph1">Room 60 s</button><button id="ph2">Couch or TV 300 s</button><button id="ph3">Bed 900 s</button>
+<div class="row" style="margin-top:10px"><span class="sub">Room type:</span>
+<button id="ph0" title="Still hold 30 s, Idle timeout 5 min, Person check 2 min">Hallway</button><button id="ph1" title="Still hold 60 s, Idle timeout 15 min, Person check 10 min">Desk</button><button id="ph2" title="Still hold 300 s, Idle timeout 30 min, Person check 15 min">Couch or TV</button><button id="ph3" title="Still hold 900 s, Idle timeout 120 min, Person check 30 min">Bed</button>
 </div>
 <div class="help">Occupied turns on the moment the radar sees someone. When it loses them, how long it waits depends on what they were doing.<br>
 <b>Still hold</b>: they were still, so they probably just faded out. Set it longer than the longest gap you see while sitting: 30 s for a hallway, 60 s (default) for a room, 300 s for a couch or TV, 900 s for a bed. Longer never delays someone who walks out normally.<br>
 <b>Clear delay</b>: they moved in their last 5 seconds, so they probably left. 5 s (default) clears quickly, 30 s if lights go off too soon when you step out for a moment.<br>
+<b>Room type</b> sets Still hold, Idle timeout and Person check together: Hallway 30 s / 5 / 2 min, Desk 60 s / 15 / 10 min, Couch or TV 300 s / 30 / 15 min, Bed 900 s / 120 / 30 min.<br>
+<b>Idle timeout</b> and <b>Person check</b>: this radar can keep a frozen copy of someone for hours after they left, and a person sitting very still looks exactly the same. When the reading has not changed at all for Idle timeout minutes, the unit checks: it restarts the radar, which drops a frozen copy within seconds, and keeps Occupied on for Person check minutes. A real person is picked up again as soon as they move a little, and nothing changes. If nobody is picked up, Occupied turns off. So an empty room clears after Idle timeout + Person check. Someone who stays motionless through the whole check is dropped until they move. Idle timeout 0 turns this off; Person check 0 clears at Idle timeout without checking.<br>
 <b>Exit hold</b> and <b>Exit zone</b>: sometimes the radar keeps a frozen copy of someone who walked out, for hours. If the track stops changing right after they moved toward the sensor and it is closer than Exit zone, or anywhere under 1 m, Occupied clears after Exit hold seconds. Set Exit zone just short of where people sit (1.6 m default, the couch is about 1.66 m). Exit hold 60 s (default); longer if someone ever gets cleared while sitting forward. Exit zone 0.5 m turns this off.</div>
 </div>
 
@@ -196,9 +204,9 @@ svg{display:block;width:100%}
 const $=id=>document.getElementById(id),MAXM=6,WIN=300;let D=null,busy=0,hist=[],lastS=0;
 const setv=async(k,v)=>{busy++;try{await fetch('/set?k='+k+'&v='+encodeURIComponent(v),{signal:AbortSignal.timeout(4000)});}catch(e){}busy--;};
 function fill(id,v){const el=$(id);if(document.activeElement===el||busy)return;if(el.type==='checkbox')el.checked=!!v;else el.value=v==null?'':v;}
-for(const k of ['sh','cd','mr','dt','lb','eh','ez'])$(k).addEventListener('change',e=>setv(k,e.target.value));
+for(const k of ['sh','cd','mr','dt','lb','eh','ez','it','ck'])$(k).addEventListener('change',e=>setv(k,e.target.value));
 $('led').addEventListener('change',e=>setv('led',e.target.checked?1:0));
-[30,60,300,900].forEach((v,i)=>$('ph'+i).addEventListener('click',()=>setv('sh',v)));
+[[30,5,2],[60,15,10],[300,30,15],[900,120,30]].forEach((v,i)=>$('ph'+i).addEventListener('click',async()=>{await setv('sh',v[0]);await setv('it',v[1]);await setv('ck',v[2]);}));
 const mmss=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 const dm=()=>D.d!=null&&D.d>0?D.d/100:null,pos=v=>v!=null&&v>0?v:null;
 function strip(){const el=$('strip'),W=Math.max(280,Math.round(el.clientWidth||900)),H=78,L=10,R=W-14,top=20,bh=26,X=m=>L+(R-L)*m/MAXM,mr=D.mr==null?MAXM:D.mr,d=dm();
@@ -224,11 +232,12 @@ function render(){const d=dm(),br=pos(D.br),hr=pos(D.hr),now=Date.now();$('ttl')
  for(const[p,v]of[['pOcc',D.occ],['pMv',D.occ&&D.mv],['pSt',D.occ&&!D.mv],['pBr',D.brd],['pRaw',D.raw],['pDk',D.dark]])$(p).classList.toggle('on',!!v);$('pGh').classList.toggle('bad',!!D.gh);
  for(const[p,v]of[['pOff',D.off],['pHung',D.hung]])$(p).classList.toggle('bad',!!v);$('pStat').classList.toggle('on',!!D.stat);
  $('brv').textContent=br==null?'—':Math.round(br);$('hrv').textContent=hr==null?'—':Math.round(hr);$('vit').textContent=D.vit||'—';
- {const hold=D.wm?D.cd:D.sh;if(D.gh){$('prS').textContent='clear';$('prL').textContent='exit track ignored';}else if(!D.occ){$('prS').textContent='clear';$('prL').textContent=D.since==null?'nobody seen yet':'nobody for '+mmss(D.since);}else if(D.seen==null||D.seen<2){$('prS').textContent='in view';$('prL').textContent='radar can see them';}else{$('prS').textContent=mmss(Math.max(0,hold-D.seen));$('prL').textContent=D.wm?'moved then lost, clearing':'lost while still, holding';}}
+ $('trk').textContent=D.trk||'—';$('trkL').textContent=D.ckl!=null?'person check, '+mmss(D.ckl)+' left':D.occ&&D.fz!=null&&D.fz>60?'unchanged for '+mmss(D.fz)+(D.it>0?', check at '+D.it+':00':''):'person tracking';
+ {const hold=D.wm?D.cd:D.sh;if(D.ckl!=null){$('prS').textContent='checking';$('prL').textContent='radar restarted, looking again';}else if(D.gh){$('prS').textContent='clear';$('prL').textContent='exit track ignored';}else if(!D.occ){$('prS').textContent='clear';$('prL').textContent=D.since==null?'nobody seen yet':'nobody for '+mmss(D.since);}else if(D.seen==null||D.seen<2){$('prS').textContent='in view';$('prL').textContent='radar can see them';}else{$('prS').textContent=mmss(Math.max(0,hold-D.seen));$('prL').textContent=D.wm?'moved then lost, clearing':'lost while still, holding';}}
  for(let i=0;i<4;i++)$('ph'+i).classList.toggle('on',$('ph'+i).textContent===D.ps);$('phC').textContent=D.ps||'—';
  $('lux').textContent=D.lux==null?'—':Math.round(D.lux);{const p=$('pLed'),c=!D.led||!D.occ?'off':D.ledmv?'blue':'green';p.textContent='LED '+c;p.style.background=c==='blue'?'#1d3f66':c==='green'?'':'';p.style.color=c==='blue'?'#a8d2ff':'';p.classList.toggle('on',c==='green');}
  $('fps').textContent=D.fps==null?'—':Math.round(D.fps);$('pps').textContent=D.pps==null?'—':Math.round(D.pps);$('rs').textContent=D.rs==null?'—':D.rs;
- fill('sh',D.sh);fill('cd',D.cd);fill('mr',D.mr);fill('dt',D.dt);fill('lb',D.lb);fill('eh',D.eh);fill('ez',D.ez);fill('led',D.led);strip();
+ fill('sh',D.sh);fill('cd',D.cd);fill('mr',D.mr);fill('dt',D.dt);fill('lb',D.lb);fill('eh',D.eh);fill('ez',D.ez);fill('it',D.it);fill('ck',D.ck);fill('led',D.led);strip();
  if(now-lastS>=1000){lastS=now;hist.push({t:now,d,br,hr,m:D.mvc,g:!!D.gh});hist=hist.filter(p=>now-p.t<WIN*1000);$('tD').textContent=d==null?'—':d.toFixed(2);$('tB').textContent=br==null?'—':Math.round(br);$('tH').textContent=hr==null?'—':Math.round(hr);graph('gD','d','#4aa3ff',0,3);$('tM').textContent=D.mvc==null?'—':Math.round(D.mvc);mgraph();graph('gB','br','#34d399',10,20);graph('gH','hr','#f0a0e0',60,80);}}
 async function poll(){try{const r=await fetch('/data.json',{cache:'no-store',signal:AbortSignal.timeout(3000)});D=await r.json();render();}catch(e){$('meta').textContent='no answer from the device';}}
 window.addEventListener('resize',()=>{if(D)strip();});poll();setInterval(poll,500);
@@ -253,7 +262,7 @@ static esp_err_t mw_set(httpd_req_t *req) {
   char q[64], k[8], v[16]; httpd_resp_set_type(req, "text/plain");
   if (httpd_req_get_url_query_str(req, q, sizeof q) != ESP_OK || httpd_query_key_value(q, "k", k, sizeof k) != ESP_OK || httpd_query_key_value(q, "v", v, sizeof v) != ESP_OK)
     return httpd_resp_sendstr(req, "ERR query");
-  if (strcmp(k, "cd") && strcmp(k, "sh") && strcmp(k, "mr") && strcmp(k, "lb") && strcmp(k, "dt") && strcmp(k, "led")) return httpd_resp_sendstr(req, "ERR key");
+  if (strcmp(k, "cd") && strcmp(k, "sh") && strcmp(k, "mr") && strcmp(k, "lb") && strcmp(k, "dt") && strcmp(k, "led") && strcmp(k, "eh") && strcmp(k, "ez") && strcmp(k, "it") && strcmp(k, "ck")) return httpd_resp_sendstr(req, "ERR key");
   float f = strtof(v, nullptr); if (std::isnan(f) || std::isinf(f)) return httpd_resp_sendstr(req, "ERR value");
   return httpd_resp_sendstr(req, mw_push(k, f) ? "queued" : "ERR busy");
 }
