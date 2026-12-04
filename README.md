@@ -137,6 +137,10 @@ AirGradient ONE units moved from stock firmware to ESPHome with no cloud posting
   how long it has lasted. While the HVAC runs, the far-right LED breathes in that run's colour.
   Each run has one colour (heating red, free cooling green, cooling blue, purge violet), and
   humidifier misting shows as a mist white.
+- The Kitchen unit adds a range hood page ([`common/airgradient-hood-page.yaml`](common/airgradient-hood-page.yaml)):
+  a hood drawing whose fan turns and whose air rises faster at each speed, the speed, how long it has run,
+  and why it is on (cooking, oven door, clearing VOC/PM, humidity, fresh-air balance, ...), read from a
+  Home Assistant template sensor that follows the hood automation's own rules.
 - Pins and the EPA formula come from
   [MallocArray/airgradient_esphome](https://github.com/MallocArray/airgradient_esphome), copied in
   so a build never pulls remote code.

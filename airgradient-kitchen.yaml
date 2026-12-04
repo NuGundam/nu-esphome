@@ -11,3 +11,4 @@ substitutions:
 packages:
   ag_common: !include common/airgradient-one-common.yaml
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
+  hood_page: !include common/airgradient-hood-page.yaml   # range hood OLED page (2026-12-03)
