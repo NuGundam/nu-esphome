@@ -82,6 +82,16 @@ all the logic, and each device file is a few lines of names and keys.
 - Temperature is corrected for the heat the board itself gives off, and the correction follows
   how hot the chip is running.
 - Feels-like temperature, absolute humidity, and a CO2 recalibration button.
+- Short-window averages and deltas (CO2 Delta, CO2 Short, AH Short, AH Delta) are computed on the
+  device from every 10 s reading ([`nuaqi_stats.h`](nuaqi_stats.h)), using the same rules as Home
+  Assistant's `statistics` sensor, so Home Assistant no longer has to.
+- A "Quiet Publishing" switch sends a reading only when it has moved by a small step (0.05 °C,
+  0.2 % RH, 3 ppm CO2, ...). It cuts the rows these units write to the recorder by about 75 %.
+- The LED's pulse and warm-up blink draw their own fade every frame, with gamma and temporal
+  dithering, so the dim ends of a fade don't step.
+- The sensors can sit behind a TCA9548A multiplexer (the default) or share one I2C bus: a
+  single-bus unit sets `sht_bus`, `scd_bus` and `sgp_bus` to `i2c0` and removes `tca9548a`, as in
+  [`nu-aqi-5.yaml`](nu-aqi-5.yaml).
 
 ### nu-aqi-3
 

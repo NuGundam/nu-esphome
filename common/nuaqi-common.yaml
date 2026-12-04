@@ -1,5 +1,5 @@
 # =======================================================
-# NUAQI-COMMON  v2.4 — shared package for NU-AQI-1/2/4/5/6
+# NUAQI-COMMON  v2.10 — shared package for NU-AQI-1/2/4/5/6
 # (SHT40 + SGP41 + SCD40 units; NU-AQI-3 SEN66 unit is standalone)
 #
 # Each device's yaml sets substitutions and includes this file:
@@ -18,12 +18,34 @@
 # v2.4 (2026-11-14): "VOC Fast" = the SGP41 VOC index before the smoothing on "VOC Index",
 #   for short odor events and for seeing which room moved first. "VOC Index" is unchanged.
 #   (v2.3, the optional multiplexer, is a separate draft and is NOT in this file.)
+# v2.6 (2026-12-02): the orange-and-worse AQI pulse runs as the light effect "AQI Pulse"
+#   (same timing, colour and night brightness). The old script turned the light on/off
+#   every ~2 s and each step was sent to HA: 15,800 recorder rows/day on NU-AQI-5.
+#   The effect steps with publish off, so HA sees one change per level change.
+#   The blue warm-up blink is the "AQI Warmup" effect for the same reason (NU-AQI-5 with
+#   its sensors down blinked there all night: ~3,900 rows an hour).
+# v2.7 (2026-12-02): the short-window means and deltas HA computed from the 10 s readings are
+#   computed here, with HA's own rules (NuStatWin in nuaqi_stats.h), from every reading:
+#   "CO2 Delta" (reading - mean of last 10 changes / 30 min), "CO2 Short" and "AH Short"
+#   (mean of last 4 changes / 3 min), "AH Delta" (reading - mean of last 6 changes / 10 min).
+#   Temperature / Humidity / Absolute Humidity / Feels Like / CO2 are now sent to HA through
+#   copy sensors (same names = same HA entities) with a "Quiet Publishing" switch:
+#   OFF = every reading is sent, exactly as before. ON = a value is sent only when it moved
+#   by its band (T 0.05 C, RH 0.2, AH 0.02, feels 0.2 F, CO2 3 ppm; the four new sensors
+#   1 ppm / 2 ppm / 0.02 / 0.02; AH bands were 0.01 in v2.7) and the "AQI CO2" text rounds its ppm to 10.
+#   The LED level, offsets and windows always use every reading.
 # =======================================================
+substitutions:
+  sht_bus: multiplex0channel0   # v2.9 defaults = the multiplexer channels
+  scd_bus: multiplex0channel1
+  sgp_bus: multiplex0channel2
+
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
   includes:
     - nuaqi_helpers.h       # WiFi TX power readback helper
+    - nuaqi_stats.h         # v2.7: HA-style window means (NuStatWin); v2.10: smooth LED fades
 esp32:
   board: esp32-s3-devkitc-1
   variant: esp32s3
@@ -48,12 +70,14 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   # Boot value only — the "Adaptive WiFi TX Power" loop (see interval:)
-  # adjusts power at runtime between 8.5 and 20 dBm based on link quality.
-  output_power: 8.5dB
+  # adjusts power at runtime between 17 and 20 dBm based on link quality.
+  # v2.5 (2026-11-30): was 8.5 dBm. The router heard AQI-1/4/5 at -67..-71 dBm and
+  # HA lost their API link 90-300 times in 4 days (ping loss up to 8.7 %).
+  output_power: 17dB
   fast_connect: true
   # reboot if WiFi stays down 15 min (a wedged stack otherwise never recovers)
   reboot_timeout: 15min
-  power_save_mode: light
+  power_save_mode: none   # v2.5: was light (~100 ms ping, missed frames)
   ap:
     ssid: "${ap_ssid}"
     password: "${ap_password}"
@@ -111,7 +135,7 @@ globals:
   - id: wifi_power_setpoint
     type: float
     restore_value: yes
-    initial_value: '8.5'
+    initial_value: '17.0'
   # Current dynamic temperature correction in °C, recomputed every 30s
   - id: temp_offset_dynamic
     type: float
@@ -143,6 +167,14 @@ switch:
     entity_category: "config"
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
+  # v2.7: OFF = every 10 s reading goes to HA (as before). ON = only moves of a band (see header).
+  - platform: template
+    name: "Quiet Publishing"
+    id: quiet_publishing
+    icon: "mdi:volume-low"
+    entity_category: "config"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
 # NOTE: on_boot is intentionally not used for brightness init.
 # At priority -100 WiFi is not yet up, so sun_component.is_above_horizon()
 # returns a stale value. The time sync callback handles the first correct
@@ -193,8 +225,51 @@ light:
     pin: GPIO48
     num_leds: 1
     channel_colors: GRB
+    effects:
+      # v2.10: the pulse and the warm-up blink draw their own curve every frame (nuaqi_led_write in
+      # nuaqi_stats.h) instead of chaining ESPHome transitions, which stepped at the start/end of a fade.
+      # Same timing as before: fade up 800 ms, hold 200 ms, fade down over the level's gap (1000/900/800/700 ms).
+      # Starts in the hold, so the LED does not jump from the static colour.
+      - addressable_lambda:
+          name: "AQI Pulse"
+          update_interval: 16ms
+          lambda: |-
+            static NuLedDither dith;
+            static uint32_t t0 = 0;
+            const uint32_t now = millis();
+            uint32_t gap;
+            switch (id(aqi_level_score)) {
+              case 2: gap = 900; break;
+              case 3: gap = 800; break;
+              case 4: gap = 700; break;
+              default: gap = 1000; break;
+            }
+            // cycle: hold 200 | fade down gap | fade up 800
+            if (initial_run) { t0 = now; dith.reset(); }
+            uint32_t el = now - t0;
+            while (el >= 200 + gap + 800) { t0 += 200 + gap + 800; el = now - t0; }
+            float w;
+            if (el < 200) w = 1.0f;
+            else if (el < 200 + gap) w = 1.0f - nuaqi_ease((float) (el - 200) / (float) gap);
+            else w = nuaqi_ease((float) (el - 200 - gap) / 800.0f);
+            nuaqi_led_write(it, dith, id(aqi_r), id(aqi_g), id(aqi_b), id(aqi_brightness), w);
+      # v2.10: warm-up blue blink, 1 s fade up / 1 s fade down, drawn the same way.
+      - addressable_lambda:
+          name: "AQI Warmup"
+          update_interval: 16ms
+          lambda: |-
+            static NuLedDither dith;
+            static uint32_t t0 = 0;
+            const uint32_t now = millis();
+            if (initial_run) { t0 = now; dith.reset(); }
+            const uint32_t el = (now - t0) % 2000;
+            const float w = el < 1000 ? nuaqi_ease(el / 1000.0f) : 1.0f - nuaqi_ease((el - 1000) / 1000.0f);
+            nuaqi_led_write(it, dith, 0.0f, 0.4f, 1.0f, id(aqi_brightness), w);
 # -------------------------------------------------------
 # I2C + MULTIPLEXER
+# v2.9 (2026-12-03): each sensor's bus is a substitution that defaults to its multiplexer channel.
+# A unit with all three sensors on the plain bus (no TCA9548A) sets in its own yaml:
+#   substitutions: { sht_bus: i2c0, scd_bus: i2c0, sgp_bus: i2c0 }   and   tca9548a: !remove
 # -------------------------------------------------------
 i2c:
   sda: GPIO5
@@ -365,7 +440,7 @@ sensor:
       return nuaqi_wifi_tx_power_dbm();
   # SGP41 — VOC/NOx — on Multiplexer Channel 2
   - platform: sgp4x
-    i2c_id: multiplex0channel2
+    i2c_id: ${sgp_bus}
     id: sgp41_vn
     voc_index:
       name: "VOC Index"
@@ -424,11 +499,10 @@ sensor:
           - delta: 5.0
   # SHT40 — Temp/Humidity — on Multiplexer Channel 0
   - platform: sht4x
-    i2c_id: multiplex0channel0
+    i2c_id: ${sht_bus}
     id: sht40_th
     temperature:
-      name: "Temperature"
-      id: sht40_temperature_raw
+      id: sht40_temperature_raw        # v2.7 internal; sent to HA by the "Temperature" copy below
       icon: "mdi:thermometer"
       accuracy_decimals: 1
       filters:
@@ -440,8 +514,7 @@ sensor:
         - lambda: |-
             return x + id(sht40_temperature).state - id(temp_offset_dynamic);
     humidity:
-      name: "Humidity"
-      id: sht40_humidity_raw
+      id: sht40_humidity_raw           # v2.7 internal; sent to HA by the "Humidity" copy below
       icon: "mdi:water-percent"
       accuracy_decimals: 1
       filters:
@@ -461,10 +534,30 @@ sensor:
             return rh > 100.0f ? 100.0f : (rh < 0.0f ? 0.0f : rh);
     update_interval: 10s
     address: 0x44
+  # v2.7: what HA sees. Same names as before, so the same HA entities and history.
+  - platform: copy
+    source_id: sht40_temperature_raw
+    name: "Temperature"
+    id: pub_temperature
+    filters:
+      - lambda: |-
+          static float last = NAN;
+          if (isnan(x) || !id(quiet_publishing).state) { last = x; return x; }
+          if (isnan(last) || fabsf(x - last) >= 0.05f) { last = x; return x; }
+          return {};
+  - platform: copy
+    source_id: sht40_humidity_raw
+    name: "Humidity"
+    id: pub_humidity
+    filters:
+      - lambda: |-
+          static float last = NAN;
+          if (isnan(x) || !id(quiet_publishing).state) { last = x; return x; }
+          if (isnan(last) || fabsf(x - last) >= 0.2f) { last = x; return x; }
+          return {};
   # Feels Like Temperature
   - platform: template
-    name: "*AQI Feels Like Temp*"
-    id: aqi_feels_like_temperature
+    id: aqi_feels_like_temperature   # v2.7 internal; the copy below carries the name
     icon: "mdi:thermometer-lines"
     unit_of_measurement: "°F"
     accuracy_decimals: 1
@@ -483,21 +576,42 @@ sensor:
         feels += adj;
       }
       return feels;
+  - platform: copy
+    source_id: aqi_feels_like_temperature
+    name: "*AQI Feels Like Temp*"
+    id: pub_feels_like
+    filters:
+      - lambda: |-
+          static float last = NAN;
+          if (isnan(x) || !id(quiet_publishing).state) { last = x; return x; }
+          if (isnan(last) || fabsf(x - last) >= 0.2f) { last = x; return x; }
+          return {};
   # Absolute Humidity
   - platform: absolute_humidity
-    name: "*Absolute Humidity*"
-    id: sht40_absolute_humidity
+    id: sht40_absolute_humidity      # v2.7 internal; the copy below carries the name
     temperature: sht40_temperature_raw
     humidity: sht40_humidity_raw
     icon: "mdi:water-opacity"
     unit_of_measurement: "g/m³"
     accuracy_decimals: 2
+    on_value:
+      then:
+        - script.execute: win_update
+  - platform: copy
+    source_id: sht40_absolute_humidity
+    name: "*Absolute Humidity*"
+    id: pub_absolute_humidity
+    filters:
+      - lambda: |-
+          static float last = NAN;
+          if (isnan(x) || !id(quiet_publishing).state) { last = x; return x; }
+          if (isnan(last) || fabsf(x - last) >= 0.02f) { last = x; return x; }
+          return {};
   # SCD40 — CO2 — on Multiplexer Channel 1
   - platform: scd4x
-    i2c_id: multiplex0channel1
+    i2c_id: ${scd_bus}
     co2:
-      name: "Carbon dioxide"
-      id: scd40_co2
+      id: scd40_co2                    # v2.7 internal; the copy below carries the name
       icon: "mdi:molecule-co2"
       on_value:
         then:
@@ -505,11 +619,55 @@ sensor:
               if (!isnan(x) && x > 0) {
                 id(sensor_ready) = true;
               }
+          - script.execute: win_update
     automatic_self_calibration: true
     altitude_compensation: 55m
     temperature_offset: 2.0
     update_interval: 10s
     address: 0x62
+  - platform: copy
+    source_id: scd40_co2
+    name: "Carbon dioxide"
+    id: pub_co2
+    filters:
+      - lambda: |-
+          static float last = NAN;
+          if (isnan(x) || !id(quiet_publishing).state) { last = x; return x; }
+          if (isnan(last) || fabsf(x - last) >= 3.0f) { last = x; return x; }
+          return {};
+  # v2.7: HA's short-window means and deltas, computed here (script win_update)
+  - platform: template
+    name: "CO2 Delta"
+    id: win_co2_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "ppm"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "CO2 Short"
+    id: win_co2_short
+    icon: "mdi:molecule-co2"
+    unit_of_measurement: "ppm"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "AH Short"
+    id: win_ah_short
+    icon: "mdi:water-opacity"
+    unit_of_measurement: "g/m³"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "AH Delta"
+    id: win_ah_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "g/m³"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
 # -------------------------------------------------------
 # TEXT SENSORS
 # -------------------------------------------------------
@@ -613,6 +771,7 @@ text_sensor:
         (c <= 2000) ? "Unhealthy for Sensitive Groups" :
         (c <= 5000) ? "Unhealthy" : nullptr;
       if (!label) return {"Warming up"};
+      if (id(quiet_publishing).state) c = roundf(c / 10.0f) * 10.0f;   // v2.7: fewer text changes
       snprintf(buf, sizeof(buf), "%s (%.0f ppm)", label, c);
       return {buf};
   # NOx now scored alongside VOC and CO2 (was measured but never scored).
@@ -670,12 +829,13 @@ interval:
           float p = id(wifi_power_setpoint);
           if (q < 55.0f)      p += 2.0f;   // weak link: step up fast
           else if (q > 75.0f) p -= 0.5f;   // strong link: trim slowly
-          if (p < 8.5f)  p = 8.5f;
+          if (p < 17.0f) p = 17.0f;   // v2.5 floor (was 8.5): the AP hears these units weakly
           if (p > 20.0f) p = 20.0f;
           id(wifi_power_setpoint) = p;
           nuaqi_wifi_set_tx_power_dbm(p);  // re-asserted every pass
   - interval: 10s
     then:
+      - script.execute: win_update
       - lambda: |-
           float voc = id(sgp41_voc).state;
           float co2 = id(scd40_co2).state;
@@ -724,6 +884,31 @@ button:
 # SCRIPTS
 # -------------------------------------------------------
 script:
+  # v2.7: HA's statistics windows on the device. Runs on every CO2 / AH reading and on the 10 s tick.
+  # A reading equal to the previous one adds no sample (as in HA), so extra runs change nothing.
+  - id: win_update
+    mode: single
+    then:
+      - lambda: |-
+          static NuStatWin co2_long(10, 1800), co2_short(4, 180), ah_short(4, 180), ah_long(6, 600);
+          const uint32_t now = millis();
+          const bool quiet = id(quiet_publishing).state;
+          auto pub = [quiet](sensor::Sensor *s, float val, float band) {
+            const float last = s->state;
+            if (isnan(val)) { if (!isnan(last)) s->publish_state(NAN); return; }
+            if (isnan(last) || (quiet ? fabsf(val - last) >= band - 0.0001f : val != last)) s->publish_state(val);
+          };
+          float co2 = id(scd40_co2).state;
+          if (!isnan(co2) && co2 <= 0) co2 = NAN;
+          const float co2_m = co2_long.feed(co2, now);
+          const float co2_s = co2_short.feed(co2, now);
+          pub(id(win_co2_delta), (isnan(co2) || isnan(co2_m)) ? NAN : nuaqi_round(co2 - co2_m, 10.0f), 1.0f);
+          pub(id(win_co2_short), co2_s, 2.0f);
+          const float ah = id(sht40_absolute_humidity).state;
+          const float ah_s = ah_short.feed(ah, now);
+          const float ah_m = ah_long.feed(ah, now);
+          pub(id(win_ah_short), ah_s, 0.02f);
+          pub(id(win_ah_delta), (isnan(ah) || isnan(ah_m)) ? NAN : nuaqi_round(ah - ah_m, 100.0f), 0.02f);
   - id: update_aqi_led
     mode: restart
     then:
@@ -761,44 +946,27 @@ script:
                       green: !lambda 'return id(aqi_g);'
                       blue: !lambda 'return id(aqi_b);'
                       brightness: !lambda 'return id(aqi_brightness);'
+                      effect: "None"
+  # v2.6: starts the "AQI Pulse" light effect (was a while loop that published every step)
   - id: aqi_pulse_control
     mode: restart
     then:
-      - while:
-          condition:
-            lambda: 'return id(aqi_level_score) >= 2;'
-          then:
-            - light.turn_on:
-                id: aqi_led_strip
-                red: !lambda 'return id(aqi_r);'
-                green: !lambda 'return id(aqi_g);'
-                blue: !lambda 'return id(aqi_b);'
-                brightness: !lambda 'return id(aqi_brightness);'
-                transition_length: 800ms
-            - delay: 1000ms
-            - light.turn_off:
-                id: aqi_led_strip
-            - delay: !lambda |-
-                switch (id(aqi_level_score)) {
-                  case 2: return 900;
-                  case 3: return 800;
-                  case 4: return 700;
-                  default: return 1000;
-                }
+      - light.turn_on:
+          id: aqi_led_strip
+          red: !lambda 'return id(aqi_r);'
+          green: !lambda 'return id(aqi_g);'
+          blue: !lambda 'return id(aqi_b);'
+          brightness: !lambda 'return id(aqi_brightness);'
+          effect: "AQI Pulse"
   - id: warmup_blink
     mode: single
     then:
-      - while:
-          condition:
-            lambda: 'return id(aqi_level_score) == -1;'
-          then:
-            - light.turn_on:
-                id: aqi_led_strip
-                red: 0.0
-                green: 0.4
-                blue: 1.0
-                brightness: !lambda 'return id(aqi_brightness);'
-            - delay: 1000ms
-            - light.turn_off:
-                id: aqi_led_strip
-            - delay: 1000ms
+      # v2.6: blue blink as the "AQI Warmup" light effect (the old loop published every second:
+      # NU-AQI-5, whose sensors are down, sat here and wrote ~3,900 rows an hour)
+      - light.turn_on:
+          id: aqi_led_strip
+          red: 0.0
+          green: 0.4
+          blue: 1.0
+          brightness: !lambda 'return id(aqi_brightness);'
+          effect: "AQI Warmup"

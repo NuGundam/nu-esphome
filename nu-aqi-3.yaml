@@ -1,5 +1,7 @@
 # =======================================================
-# NU-AQI-3  v5.7
+# NU-AQI-3  v5.8
+# Changes from v5.7:
+#   - Logger level INFO (was DEBUG; the only unit in the fleet still logging every publish).
 # Changes from v5.6:
 #   - Restart button on the web page (custom_web.h v4.3): Unlock, then two taps. The page's
 #     request is answered first; nuaqi_dash_pump() restarts the unit 1.5 s later.
@@ -68,7 +70,7 @@ esphome:
   friendly_name: NU-AQI-3
   project:
     name: "my.nu-aqi-3"
-    version: "5.7"
+    version: "5.8"
   includes:
     - custom_web.h          # embedded dashboard → http://<device-ip>:8080/
     - nuaqi_helpers.h       # WiFi TX power readback helper
@@ -97,7 +99,7 @@ esp32:
       CONFIG_HTTPD_MAX_REQ_HDR_LEN: "1024"
 logger:
   baud_rate: 115200
-  level: DEBUG
+  level: INFO   # v5.8 (2026-12-02): was DEBUG - a log line per sensor publish
 # Provides the live CPU-frequency sensor below.
 debug:
   update_interval: 60s
@@ -113,7 +115,7 @@ wifi:
   password: !secret wifi_password
   # Boot value only — the "Adaptive WiFi TX Power" loop (see interval:)
   # adjusts power at runtime between 8.5 and 20 dBm based on link quality.
-  output_power: 8.5dB
+  output_power: 17dB   # 2026-12-01: was 8.5 (router heard it at -64 dBm, 9 API drops/day); adaptive range now 17-20
   fast_connect: true
   # reboot if WiFi stays down 15 min (a wedged stack otherwise never recovers)
   reboot_timeout: 15min
@@ -201,7 +203,7 @@ globals:
   - id: wifi_power_setpoint
     type: float
     restore_value: yes
-    initial_value: '8.5'
+    initial_value: '17.0'
 # -------------------------------------------------------
 # SUN AND TIME
 # -------------------------------------------------------
@@ -850,7 +852,7 @@ interval:
           float p = id(wifi_power_setpoint);
           if (q < 55.0f)      p += 2.0f;   // weak link: step up fast
           else if (q > 75.0f) p -= 0.5f;   // strong link: trim slowly
-          if (p < 8.5f)  p = 8.5f;
+          if (p < 17.0f) p = 17.0f;   // 2026-12-01 floor (was 8.5)
           if (p > 20.0f) p = 20.0f;
           id(wifi_power_setpoint) = p;
           nuaqi_wifi_set_tx_power_dbm(p);  // re-asserted every pass

@@ -13,5 +13,8 @@ packages:
 # 2026-11-06 one-device Wi-Fi test: the router heard this unit at -73..-77 dBm while the adaptive loop sat at its
 # 8.5 dBm floor (quality 74 % is inside its 55-75 dead band, so it never stepped up). Fixed 14 dBm with "Adaptive
 # WiFi TX Power" switched OFF in HA; the loop re-asserts its own setpoint while on. Merges into the package wifi: block.
+# 2026-11-30: the 14 dBm override was removed; nuaqi-common v2.5 boots at 17 dBm with power save off.
+# 2026-12-01: 20 dBm fixed (Adaptive WiFi TX Power switch is OFF on this unit). No node hears it better than
+# -70 dBm at 17 dBm and a roam check found no better node; 18 API drops on 12-01.
 wifi:
-  output_power: 14dB
+  output_power: 20dB

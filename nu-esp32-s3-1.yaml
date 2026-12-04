@@ -308,7 +308,18 @@ sensor:
         learning_time_offset_hours: 72      # 2026-10-10: was 12 - baseline = clean daytime air over ~3 days, not last night
         gating_max_duration_minutes: 1440  # 2026-10-10: was 240 - an overnight plume (6-8 h) must stay high, not be learned as normal (SEN55 default 720)
         std_initial: 50                     # no effect on NOx; Sensirion: must be 50
-        gain_factor: 230
+        gain_factor: 230                    # Sensirion default
+      # 2026-11-27: raw gas signals (SEN5x "Read Measured Raw Values" 0x03D2: RH*100, T*200, SRAW_VOC, SRAW_NOX).
+      # Read right after the normal measurement read (NOx is published last, before the VOC baseline save), so the
+      # two commands never interleave. Shows whether the NOx index follows the gas signal or the algorithm baseline.
+      on_raw_value:
+        then:
+          - lambda: |-
+              uint16_t raw[4];
+              if (id(sen55).get_register(0x03D2, raw, 4, 20)) {
+                if (raw[3] != 0xFFFF) id(nox_raw).publish_state(raw[3]);
+                if (raw[2] != 0xFFFF) id(voc_raw).publish_state(raw[2]);
+              }
     update_interval: 5s
     temperature_compensation:
       # was -1: lowering T by 1 °C near 4 °C rescales RH by ~7 %, pinning any true
@@ -319,6 +330,26 @@ sensor:
     acceleration_mode: high
     store_baseline: true
     address: 0x69
+  - platform: template
+    name: "NOx Raw"
+    id: nox_raw
+    icon: "mdi:sine-wave"
+    unit_of_measurement: "ticks"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - throttle_average: 30s
+  - platform: template
+    name: "VOC Raw"
+    id: voc_raw
+    icon: "mdi:sine-wave"
+    unit_of_measurement: "ticks"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - throttle_average: 30s
   - platform: absolute_humidity
     name: "*Absolute Humidity*"
     id: a_h

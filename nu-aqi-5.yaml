@@ -7,6 +7,11 @@ substitutions:
   ota_password: !secret ota_password
   ap_ssid: "Nu-Aqi-5 Fallback Hotspot"
   ap_password: !secret ap_password
+  # 2026-12-03: replacement unit, all three sensors on the plain bus (SDA GPIO5 / SCL GPIO4), no TCA9548A
+  sht_bus: i2c0
+  scd_bus: i2c0
+  sgp_bus: i2c0
 packages:
   nuaqi_common: !include common/nuaqi-common.yaml
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
+tca9548a: !remove   # no multiplexer on this unit (needs nuaqi-common v2.9)

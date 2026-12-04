@@ -1,5 +1,5 @@
 # =======================================================
-# NU-Presence-24GHz-1  v2.8 (2026-11-27, page v1.19 "Rotate view"; v2.7 person filter v1.4 tied to Occupied, adaptive Wi-Fi TX power) - HLK-LD2410C 24 GHz presence radar on a
+# NU-Presence-24GHz-1  v2.9 (2026-12-02, gate energies to HA every 10 s; v2.8 2026-11-27 page v1.19 "Rotate view"; v2.7 person filter v1.4 tied to Occupied, adaptive Wi-Fi TX power) - HLK-LD2410C 24 GHz presence radar on a
 # Waveshare ESP32-S3-LCD-1.47B (ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, 172x320 ST7789 LCD).
 # Moved from the Arduino Nano ESP32 (v1.13); every entity name is kept so HA keeps its entity ids.
 # The board used to run "nu-esp32-s3-lcd-1" (clock / Wi-Fi screen + unused "AQI LED").
@@ -35,6 +35,9 @@
 # v2.2 (2026-11-15): "24-hour clock" switch for the Presence and Status page clocks; off (default) = 12-hour AM/PM.
 # v2.3 (2026-11-15): "Screen orientation" select. Portrait (USB down) = the v2 case (board upright, radar on top):
 #   rotation 180 and portrait pages (172 x 320). Landscape (USB left) = the v1 case and the old pages (default).
+# v2.9 (2026-12-02): the 18 per-gate energy sensors go to HA as a 10 s average with a 5-point dead band (were
+#   2 s / 2: about 20,000 recorder rows a day, used by nothing in HA). The person filter, the :8080 page and
+#   (now) the LCD gate pages read the raw values, so they are as live as before.
 # =======================================================
 substitutions:
   device_name: nu-presence-24ghz-1
@@ -384,83 +387,83 @@ sensor:
       move_energy:
         id: gme0
         name: "Gate 0 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse0
         name: "Gate 0 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g1:
       move_energy:
         id: gme1
         name: "Gate 1 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse1
         name: "Gate 1 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g2:
       move_energy:
         id: gme2
         name: "Gate 2 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse2
         name: "Gate 2 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g3:
       move_energy:
         id: gme3
         name: "Gate 3 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse3
         name: "Gate 3 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g4:
       move_energy:
         id: gme4
         name: "Gate 4 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse4
         name: "Gate 4 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g5:
       move_energy:
         id: gme5
         name: "Gate 5 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse5
         name: "Gate 5 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g6:
       move_energy:
         id: gme6
         name: "Gate 6 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse6
         name: "Gate 6 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g7:
       move_energy:
         id: gme7
         name: "Gate 7 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse7
         name: "Gate 7 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
     g8:
       move_energy:
         id: gme8
         name: "Gate 8 move energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
       still_energy:
         id: gse8
         name: "Gate 8 still energy"
-        filters: [throttle_average: 2s, delta: 2]
+        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
 
   - platform: template
     id: radar_bps
@@ -806,7 +809,7 @@ light:
     chipset: WS2812
     pin: GPIO38
     num_leds: 1
-    rgb_order: ${led_order}
+    channel_colors: ${led_order}   # v2.9: rgb_order is removed in ESPHome 2027.3
     restore_mode: ALWAYS_OFF
     default_transition_length: 300ms
   - platform: monochromatic
@@ -976,9 +979,9 @@ display:
               const int y = top + i * rowh;
               const bool in_m = i <= (int) id(n_maxm).state, in_s = i <= (int) id(n_maxs).state;
               it.printf(10, y + 13, id(f_tiny), (in_m || in_s) ? WHITE : GREY, TextAlign::CENTER, "%d", i);
-              int w = xv(gm[i]->state) - x0;
+              int w = xv(gm[i]->get_raw_state()) - x0;
               if (w > 0) it.filled_rectangle(x0, y + 2, w, 11, in_m ? BLUE : DIM);
-              w = xv(gs[i]->state) - x0;
+              w = xv(gs[i]->get_raw_state()) - x0;
               if (w > 0) it.filled_rectangle(x0, y + 14, w, 11, in_s ? GREEN : DIM);
               it.filled_rectangle(xv(gmt[i]->state) - 1, y + 1, 3, 13, WHITE);
               it.filled_rectangle(xv(gst[i]->state) - 1, y + 13, 3, 13, WHITE);
@@ -1080,9 +1083,9 @@ display:
           for (int i = 0; i < 9; i++) {
             const int x = 6 + i * 35;
             const bool in_m = i <= (int) id(n_maxm).state, in_s = i <= (int) id(n_maxs).state;
-            int y = yv(gm[i]->state);
+            int y = yv(gm[i]->get_raw_state());
             if (y < base) it.filled_rectangle(x, y, 13, base - y, in_m ? BLUE : DIM);
-            y = yv(gs[i]->state);
+            y = yv(gs[i]->get_raw_state());
             if (y < base) it.filled_rectangle(x + 15, y, 13, base - y, in_s ? GREEN : DIM);
             it.filled_rectangle(x - 2, yv(gmt[i]->state) - 1, 17, 3, WHITE);
             it.filled_rectangle(x + 13, yv(gst[i]->state) - 1, 17, 3, WHITE);

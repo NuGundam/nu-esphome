@@ -116,7 +116,7 @@ wifi:
   password: !secret wifi_password
   output_power: ${wifi_tx_power}
   fast_connect: true
-  power_save_mode: light
+  power_save_mode: none   # 2026-12-01: was light (14 API drops/day; router hears it at -68 dBm)
   reboot_timeout: 15min
   ap:
     ssid: ${ap_ssid}
