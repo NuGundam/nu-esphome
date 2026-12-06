@@ -1,5 +1,10 @@
 # =======================================================
-# NU-AQI-3  v5.8
+# NU-AQI-3  v5.9
+# Changes from v5.8:
+#   - HA's statistics windows on the device (nuaqi_stats.h, HA rules): "CO2/VOC/NOx/PM AQI Delta"
+#     (value - mean of the last 10 changes / 30 min) and "CO2/VOC/NOx/PM AQI Short" (mean of the last
+#     4 changes / 3 min), fed with the values HA receives. "Quiet Publishing" (default off) sends
+#     them only on moves of 1 (CO2 short 2 ppm).
 # Changes from v5.7:
 #   - Logger level INFO (was DEBUG; the only unit in the fleet still logging every publish).
 # Changes from v5.6:
@@ -70,10 +75,11 @@ esphome:
   friendly_name: NU-AQI-3
   project:
     name: "my.nu-aqi-3"
-    version: "5.8"
+    version: "5.9"
   includes:
     - custom_web.h          # embedded dashboard → http://<device-ip>:8080/
     - nuaqi_helpers.h       # WiFi TX power readback helper
+    - nuaqi_stats.h         # v5.9: HA-style window means (NuStatWin), nu_pub / nu_delta
   # v5.0: HA's "Visit" link = http://<ip>:8080. USE_WEBSERVER(_PORT) is what the web_server component would define;
   # only the api device info and the mdns _http service read it here, web_server stays off.
   build_flags:                  # 2026-11-20: was platformio_options: build_flags (removed in ESPHome 2026.12)
@@ -249,6 +255,14 @@ sun:
                   value: '0.5'
               - script.execute: update_aqi_led
 switch:
+  # v5.9: OFF = the window sensors send every change. ON = only moves of their band.
+  - platform: template
+    name: "Quiet Publishing"
+    id: quiet_publishing
+    icon: "mdi:volume-low"
+    entity_category: "config"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
   - platform: template
     name: "AQI Auto Night Mode"
     id: auto_night_mode
@@ -345,6 +359,70 @@ binary_sensor:
     lambda: |-
       return id(sensor_ready);
 sensor:
+  # v5.9: HA statistics windows (script win_update)
+  - platform: template
+    name: "CO2 Delta"
+    id: win_co2_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "ppm"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "VOC Delta"
+    id: win_voc_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "NOx Delta"
+    id: win_nox_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "PM AQI Delta"
+    id: win_aqi_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "AQI"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "CO2 Short"
+    id: win_co2_short
+    icon: "mdi:molecule-co2"
+    unit_of_measurement: "ppm"
+    device_class: carbon_dioxide
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "VOC Short"
+    id: win_voc_short
+    icon: "mdi:flask-outline"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "NOx Short"
+    id: win_nox_short
+    icon: "mdi:smog"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "Average PM AQI Short"
+    id: win_aqi_short
+    icon: "mdi:chart-bar"
+    unit_of_measurement: "AQI"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
   # Association counters (see wifi: on_connect). Reset at boot, so HA's
   # last_changed on "WiFi Reconnects" is the time of the latest re-association.
   - platform: template
@@ -429,6 +507,7 @@ sensor:
               if (!isnan(x) && x > 0) {
                 id(sensor_ready) = true;
               }
+          - script.execute: win_update
     voc_index:
       name: "VOC"
       id: sen66_voc
@@ -443,12 +522,18 @@ sensor:
             alpha: 0.05
             send_every: 10
         - delta: 3.0
+      on_value:
+        then:
+          - script.execute: win_update
     nox_index:
       name: "NOX"
       id: sen66_nox
       icon: "mdi:smog"
       filters:
         - delta: 1.0
+      on_value:
+        then:
+          - script.execute: win_update
     update_interval: 5s
     address: 0x6b
     type: SEN66
@@ -507,6 +592,9 @@ sensor:
     update_interval: 60s
     filters:
       - delta: 1
+    on_value:
+      then:
+        - script.execute: win_update
     lambda: |-
       if (!id(sensor_ready)) return NAN;
       float c25 = id(nowcast_pm25);
@@ -778,6 +866,9 @@ text_sensor:
 # INTERVAL
 # -------------------------------------------------------
 interval:
+  - interval: 10s                 # v5.9: ages samples out of the windows like HA's timer
+    then:
+      - script.execute: win_update
   # Dynamic temperature-offset recalculation.
   # offset = base + coeff * max(0, ESP_internal°C − raw_SEN66°C)
   # Uses raw_state (pre-filter) so the already-compensated value never
@@ -913,6 +1004,26 @@ button:
 # SCRIPTS
 # -------------------------------------------------------
 script:
+  # v5.9: HA's statistics windows (mean of the last 10 changes / 30 min, last 4 / 3 min), from the
+  # values HA receives. Runs on each of the four readings and on the 10 s tick (ages samples out).
+  - id: win_update
+    mode: single
+    then:
+      - lambda: |-
+          static NuStatWin co2_l(10, 1800), voc_l(10, 1800), nox_l(10, 1800), aqi_l(10, 1800),
+                           co2_s(4, 180), voc_s(4, 180), nox_s(4, 180), aqi_s(4, 180);
+          const uint32_t now = millis();
+          const bool q = id(quiet_publishing).state;
+          auto st = [](sensor::Sensor *x) { return x->has_state() ? x->state : NAN; };
+          const float v_co2 = st(id(sen66_co2)), v_voc = st(id(sen66_voc)), v_nox = st(id(sen66_nox)), v_aqi = st(id(avg_pm_aqi));
+          nu_pub(id(win_co2_delta), nu_delta(v_co2, co2_l.feed(v_co2, now), 10.0f), 1.0f, q);
+          nu_pub(id(win_voc_delta), nu_delta(v_voc, voc_l.feed(v_voc, now), 10.0f), 1.0f, q);
+          nu_pub(id(win_nox_delta), nu_delta(v_nox, nox_l.feed(v_nox, now), 10.0f), 1.0f, q);
+          nu_pub(id(win_aqi_delta), nu_delta(v_aqi, aqi_l.feed(v_aqi, now), 10.0f), 1.0f, q);
+          nu_pub(id(win_co2_short), co2_s.feed(v_co2, now), 2.0f, q);
+          nu_pub(id(win_voc_short), voc_s.feed(v_voc, now), 1.0f, q);
+          nu_pub(id(win_nox_short), nox_s.feed(v_nox, now), 1.0f, q);
+          nu_pub(id(win_aqi_short), aqi_s.feed(v_aqi, now), 1.0f, q);
   - id: update_aqi_led
     mode: restart
     then:

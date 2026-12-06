@@ -26,6 +26,8 @@ packages:
 esphome:
   name: main-zone-controller
   friendly_name: main-zone-controller
+  includes:
+    - nuaqi_stats.h           # 2026-12-06: HA statistics window for the duct temperature delta
 
 esp32:
   board: esp32dev
@@ -125,6 +127,9 @@ one_wire:
 # exactly like an explicit stop_action.
 # ─────────────────────────────────────────────────────────────
 interval:
+  - interval: 10s                 # 2026-12-06: ages samples out of the duct window like HA's timer
+    then:
+      - script.execute: duct_win_update
   - interval: 1s
     id: damper_tick
     then:
@@ -139,6 +144,7 @@ interval:
               float                    &target)
           {
             if (halted) return;
+            const auto prev_op = valve->current_operation;
 
             const float STEP = 1.0f / 30.0f;
             bool closing = relay->state;   // relay ON = damper closing
@@ -164,7 +170,10 @@ interval:
                 valve->current_operation = VS::VALVE_OPERATION_IDLE;
               }
             }
-            valve->publish_state();
+            // 2026-12-06: send the start, every 5th step (5 s) and the stop, not every 1 s step
+            // (15 dampers x 30 steps per move were 23k recorder rows a day)
+            const int step = (int) lroundf(pos * 30.0f);
+            if (halted || valve->current_operation != prev_op || step % 5 == 0) valve->publish_state();
           };
 
           auto &p  = id(positions);
@@ -194,10 +203,22 @@ sensor:
   - platform: dallas_temp
     address: 0xe400000037d9f528
     name: "Main Duct Temperature"
+    id: main_duct_t
     update_interval: 3s
     filters:
       - offset: -1.66
       - delta: 0.5
+    on_value:
+      then:
+        - script.execute: duct_win_update
+  # 2026-12-06: was HA's main_duct_temp_5m_stats (10 samples / 5 min, in F) + template "Main Duct Temp Delta"
+  - platform: template
+    name: "Main Duct Temp Delta"
+    id: main_duct_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "°F"
+    accuracy_decimals: 2
+    update_interval: never
 
   - platform: wifi_signal
     update_interval: 60s
@@ -233,10 +254,16 @@ sensor:
     entity_category: "diagnostic"
 
   - platform: uptime
-    name: Uptime
+    internal: true            # 2026-12-06: every minute for the device itself; HA gets the copy below
     id: sys_uptime
     update_interval: 60s
     entity_category: "diagnostic"
+  - platform: copy              # 2026-12-06: HA copy, sent at most every 15 min (was every minute)
+    source_id: sys_uptime
+    name: "Uptime"
+    entity_category: diagnostic
+    filters:
+      - throttle: 900s
 
 # ─────────────────────────────────────────────────────────────
 # TEXT SENSORS
@@ -407,6 +434,15 @@ binary_sensor:
 # so no external stop call is needed after open/close/position.
 # ─────────────────────────────────────────────────────────────
 script:
+  # 2026-12-06: HA's 5-minute duct temperature mean on the device (HA rules, NuStatWin), in F as HA had it
+  - id: duct_win_update
+    mode: single
+    then:
+      - lambda: |-
+          static NuStatWin w(10, 300);
+          const float c = id(main_duct_t).has_state() ? id(main_duct_t).state : NAN;
+          const float f = std::isnan(c) ? NAN : (float) ((double) c * 1.8 + 32.0);
+          nu_pub(id(main_duct_delta), nu_delta(f, w.feed(f, millis()), 100.0f), 0.01f, false);
   - id: damper_failsafe
     mode: restart
     then:

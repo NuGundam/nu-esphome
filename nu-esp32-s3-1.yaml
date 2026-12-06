@@ -593,11 +593,18 @@ sensor:
     accuracy_decimals: 2
     update_interval: never
   - platform: uptime
-    name: Uptime
+    internal: true            # 2026-12-06: every minute for the device itself; HA gets the copy below
     id: sys_uptime
     icon: "mdi:clock-outline"
     update_interval: 60s
     entity_category: "diagnostic"
+  - platform: copy              # 2026-12-06: HA copy, sent at most every 15 min (was every minute)
+    source_id: sys_uptime
+    name: "Uptime"
+    entity_category: diagnostic
+    icon: "mdi:clock-outline"
+    filters:
+      - throttle: 900s
   # Subscribing to the notify characteristic is not optional. The reference
   # client calls start_notify() on 70D51002 before it sends any command, and
   # the controller appears to ignore writes until the CCCD is enabled.

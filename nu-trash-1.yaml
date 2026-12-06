@@ -249,11 +249,19 @@ sensor:
   # ---------------- diagnostics (names as on the rest of the fleet) ----------------
   - platform: wifi_signal
     id: s_rssi
-    name: "WiFi RSSI"
+    internal: true            # 2026-12-06: device keeps every reading; HA gets the copy below
     update_interval: 60s
     entity_category: diagnostic
     filters:
       - delta: 1
+  - platform: copy              # 2026-12-06: HA copy: 2 dB moves, else once per 15 min
+    source_id: s_rssi
+    name: "WiFi RSSI"
+    entity_category: diagnostic
+    filters:
+      - or:
+          - delta: 2.0
+          - throttle: 900s
   - platform: template
     name: "WiFi Signal Quality"
     id: wifi_quality
@@ -269,9 +277,15 @@ sensor:
     filters:
       - delta: 1
   - platform: uptime
+    internal: true            # 2026-12-06: every minute for the device itself; HA gets the copy below
     id: s_uptime
+    entity_category: diagnostic
+  - platform: copy              # 2026-12-06: HA copy, sent at most every 15 min (was every minute)
+    source_id: s_uptime
     name: "Uptime"
     entity_category: diagnostic
+    filters:
+      - throttle: 900s
   - platform: internal_temperature
     name: "ESP32 Internal Temperature (F)"
     id: esp_temp

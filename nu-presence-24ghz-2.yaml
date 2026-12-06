@@ -377,14 +377,28 @@ sensor:
 
   - platform: wifi_signal
     id: s_rssi
+    internal: true            # 2026-12-06: device keeps every reading; HA gets the copy below
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: copy              # 2026-12-06: HA copy: 2 dB moves, else once per 15 min
+    source_id: s_rssi
     name: "WiFi RSSI"
-    update_interval: 60s
     entity_category: diagnostic
+    filters:
+      - or:
+          - delta: 2.0
+          - throttle: 900s
   - platform: uptime
+    internal: true            # 2026-12-06: every minute for the device itself; HA gets the copy below
     id: s_uptime
-    name: "Uptime"
     update_interval: 60s
     entity_category: diagnostic
+  - platform: copy              # 2026-12-06: HA copy, sent at most every 15 min (was every minute)
+    source_id: s_uptime
+    name: "Uptime"
+    entity_category: diagnostic
+    filters:
+      - throttle: 900s
   - platform: internal_temperature
     name: "MCU temperature"
     update_interval: 60s

@@ -498,82 +498,100 @@ sensor:
         id: gme0
         name: "Gate 0 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse0
         name: "Gate 0 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g1:
       move_energy:
         id: gme1
         name: "Gate 1 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse1
         name: "Gate 1 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g2:
       move_energy:
         id: gme2
         name: "Gate 2 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse2
         name: "Gate 2 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g3:
       move_energy:
         id: gme3
         name: "Gate 3 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse3
         name: "Gate 3 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g4:
       move_energy:
         id: gme4
         name: "Gate 4 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse4
         name: "Gate 4 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g5:
       move_energy:
         id: gme5
         name: "Gate 5 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse5
         name: "Gate 5 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g6:
       move_energy:
         id: gme6
         name: "Gate 6 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse6
         name: "Gate 6 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g7:
       move_energy:
         id: gme7
         name: "Gate 7 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse7
         name: "Gate 7 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
     g8:
       move_energy:
         id: gme8
         name: "Gate 8 move energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
       still_energy:
         id: gse8
         name: "Gate 8 still energy"
         filters: [throttle_average: 2s, delta: 2]
+        internal: true      # 2026-12-06: human filter + web page only; nothing in HA read them (30k rows/day)
 
   - platform: template
     id: radar_bps
@@ -595,9 +613,17 @@ sensor:
     update_interval: never
   - platform: wifi_signal
     id: s_rssi
-    name: "WiFi RSSI"
+    internal: true            # 2026-12-06: device keeps every reading; HA gets the copy below
     update_interval: 60s
     entity_category: diagnostic
+  - platform: copy              # 2026-12-06: HA copy: 2 dB moves, else once per 15 min
+    source_id: s_rssi
+    name: "WiFi RSSI"
+    entity_category: diagnostic
+    filters:
+      - or:
+          - delta: 2.0
+          - throttle: 900s
   - platform: template            # v0.4: same as fresh-air-aqi / NU-AQI
     name: "WiFi Signal Quality"
     id: wifi_quality
@@ -613,9 +639,15 @@ sensor:
       - delta: 1
     entity_category: diagnostic
   - platform: uptime
+    internal: true            # 2026-12-06: every minute for the device itself; HA gets the copy below
     id: s_uptime
+    entity_category: diagnostic
+  - platform: copy              # 2026-12-06: HA copy, sent at most every 15 min (was every minute)
+    source_id: s_uptime
     name: "Uptime"
     entity_category: diagnostic
+    filters:
+      - throttle: 900s
   - platform: internal_temperature  # v0.4: AQ-family name and unit (was "MCU temperature", C)
     name: "ESP32 Internal Temperature (F)"
     id: esp_temp

@@ -1,5 +1,5 @@
 # =======================================================
-# Nu-MasterBath-1  v0.18 - master bath air quality + motion, with a screen
+# Nu-MasterBath-1  v0.19 - master bath air quality + motion, with a screen
 # ESP32-2432S028R "Cheap Yellow Display" + Sensirion SEN54 + HLK-LD2450 24 GHz radar
 # in the masterbath_combo enclosure (SEN54 bay below, screen + radar above, USB-C down).
 #
@@ -98,6 +98,8 @@ mdns_web_slot:
 
 esphome:
   name: ${device_name}
+  includes:
+    - nuaqi_stats.h             # v0.19: HA-style window means (NuStatWin), nu_pub / nu_delta
   on_boot:
     - priority: -200            # after the radar package sets boot_done (-100)
       then:
@@ -465,6 +467,30 @@ binary_sensor:
       return id(sensor_ready);
 
 sensor:
+  # v0.19: HA statistics windows (script win_update)
+  - platform: template
+    name: "VOC Delta"
+    id: win_voc_delta
+    icon: "mdi:flask-outline"
+    unit_of_measurement: "idx"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "VOC Short"
+    id: win_voc_short
+    icon: "mdi:flask-outline"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "PM2.5 Short"
+    id: win_pm25_short
+    icon: "mdi:circle-medium"
+    unit_of_measurement: "µg/m³"
+    device_class: pm25
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
   - platform: homeassistant      # v0.9: dim level of the bathroom light, 0..255 (no value while it is off)
     id: bath_light_bri
     entity_id: ${bath_light_entity}
@@ -488,6 +514,9 @@ sensor:
         then:
           - lambda: |-
               if (!isnan(x)) id(sensor_ready) = true;
+      on_value:
+        then:
+          - script.execute: win_update
     pm_4_0:
       name: "PM <4µm"
       id: pm_4_0
@@ -538,6 +567,9 @@ sensor:
             alpha: 0.05
             send_every: 10
         - delta: 3.0
+      on_value:
+        then:
+          - script.execute: win_update
     update_interval: 5s
     store_baseline: true          # the sen5x driver keeps the VOC baseline over a restart
     address: 0x69
@@ -797,6 +829,9 @@ text_sensor:
 # INTERVAL
 # -------------------------------------------------------
 interval:
+  - interval: 10s                 # v0.19: ages samples out of the windows like HA's timer
+    then:
+      - script.execute: win_update
   # v0.16: the radar's settings (firmware, zones, zone type, multi target) are read once at boot. After a power
   # cycle it did not answer, so repeat the read while the firmware is unknown; every 4th try restarts the radar.
   - interval: 30s
@@ -1215,6 +1250,19 @@ touchscreen:
           if (id(cal_state) == 0 && id(touch_map) < 0) id(touch_cal_start).execute();
 
 script:
+  # v0.19: HA's windows from the values HA receives: VOC mean of the last 6 changes / 10 min (delta),
+  # VOC and PM2.5 mean of the last 4 changes / 3 min. Runs on each reading and on the 10 s tick.
+  - id: win_update
+    mode: single
+    then:
+      - lambda: |-
+          static NuStatWin voc_l(6, 600), voc_s(4, 180), pm_s(4, 180);
+          const uint32_t now = millis();
+          const float v_voc = id(sen54_voc).has_state() ? id(sen54_voc).state : NAN;
+          const float v_pm = id(pm_2_5).has_state() ? id(pm_2_5).state : NAN;
+          nu_pub(id(win_voc_delta), nu_delta(v_voc, voc_l.feed(v_voc, now), 10.0f), 1.0f, false);
+          nu_pub(id(win_voc_short), voc_s.feed(v_voc, now), 1.0f, false);
+          nu_pub(id(win_pm25_short), pm_s.feed(v_pm, now), 0.2f, false);
   # v0.14: tile tapped (detail_idx set by the tile). Shows the detail page for 30 s.
   - id: show_detail
     mode: restart

@@ -1,5 +1,5 @@
 # =======================================================
-# NUAQI-COMMON  v2.10 — shared package for NU-AQI-1/2/4/5/6
+# NUAQI-COMMON  v2.11 — shared package for NU-AQI-1/2/4/5/6
 # (SHT40 + SGP41 + SCD40 units; NU-AQI-3 SEN66 unit is standalone)
 #
 # Each device's yaml sets substitutions and includes this file:
@@ -34,6 +34,10 @@
 #   by its band (T 0.05 C, RH 0.2, AH 0.02, feels 0.2 F, CO2 3 ppm; the four new sensors
 #   1 ppm / 2 ppm / 0.02 / 0.02; AH bands were 0.01 in v2.7) and the "AQI CO2" text rounds its ppm to 10.
 #   The LED level, offsets and windows always use every reading.
+# v2.11 (2026-12-06): VOC and NOx windows too: "VOC Delta" / "NOx Delta" (index - mean of the last
+#   10 changes / 30 min, one decimal) and "VOC Short" / "NOx Short" (mean of the last 4 changes /
+#   3 min), from the values HA receives (VOC Index / NOx Index), replacing HA's nu_aqi_N_voc/nox_1h_stats,
+#   *_index_short and the VOC/NOx delta templates. Quiet bands 1 index point.
 # =======================================================
 substitutions:
   sht_bus: multiplex0channel0   # v2.9 defaults = the multiplexer channels
@@ -457,6 +461,9 @@ sensor:
         - exponential_moving_average:
             alpha: 0.05
             send_every: 10
+      on_value:                 # v2.11: HA-style VOC windows
+        then:
+          - script.execute: win_update
       # v2.4: every unsmoothed value (one per 10 s) also goes to "VOC Fast" below
       on_raw_value:
         then:
@@ -475,6 +482,9 @@ sensor:
         - exponential_moving_average:
             alpha: 0.2
             send_every: 5
+      on_value:                 # v2.11: HA-style NOx windows
+        then:
+          - script.execute: win_update
     # Sources deliver the heat-corrected temp/RH, improving the gas
     # index algorithm's own compensation.
     compensation:
@@ -665,6 +675,37 @@ sensor:
     id: win_ah_delta
     icon: "mdi:delta"
     unit_of_measurement: "g/m³"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  # v2.11: VOC / NOx windows (script win_update)
+  - platform: template
+    name: "VOC Delta"
+    id: win_voc_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "NOx Delta"
+    id: win_nox_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "VOC Short"
+    id: win_voc_short
+    icon: "mdi:flask-outline"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "NOx Short"
+    id: win_nox_short
+    icon: "mdi:smog"
     state_class: "measurement"
     accuracy_decimals: 2
     update_interval: never
@@ -909,6 +950,14 @@ script:
           const float ah_m = ah_long.feed(ah, now);
           pub(id(win_ah_short), ah_s, 0.02f);
           pub(id(win_ah_delta), (isnan(ah) || isnan(ah_m)) ? NAN : nuaqi_round(ah - ah_m, 100.0f), 0.02f);
+          // v2.11: VOC / NOx, fed with what HA receives (VOC Index / NOx Index states)
+          static NuStatWin voc_long(10, 1800), nox_long(10, 1800), voc_short(4, 180), nox_short(4, 180);
+          const float v_voc = id(sgp41_voc).has_state() ? id(sgp41_voc).state : NAN;
+          const float v_nox = id(sgp41_nox).has_state() ? id(sgp41_nox).state : NAN;
+          pub(id(win_voc_delta), nu_delta(v_voc, voc_long.feed(v_voc, now), 10.0f), 1.0f);
+          pub(id(win_nox_delta), nu_delta(v_nox, nox_long.feed(v_nox, now), 10.0f), 1.0f);
+          pub(id(win_voc_short), voc_short.feed(v_voc, now), 1.0f);
+          pub(id(win_nox_short), nox_short.feed(v_nox, now), 1.0f);
   - id: update_aqi_led
     mode: restart
     then:

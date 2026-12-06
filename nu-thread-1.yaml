@@ -37,6 +37,8 @@ sensor:
     tx_total:
       name: "Thread TX Frames"
       entity_category: diagnostic
+      filters:
+        - throttle: 600s     # 2026-12-06: was every update (2,900 rows/day each)
     tx_retries:
       name: "Thread TX Retries"
       entity_category: diagnostic
@@ -46,6 +48,8 @@ sensor:
     rx_total:
       name: "Thread RX Frames"
       entity_category: diagnostic
+      filters:
+        - throttle: 600s     # 2026-12-06: was every update (2,900 rows/day each)
     rx_err_fcs:
       name: "Thread RX FCS Errors"
       entity_category: diagnostic
