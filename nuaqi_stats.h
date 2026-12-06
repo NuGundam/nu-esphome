@@ -9,31 +9,31 @@
 // max_age are dropped except the newest one (keep_last_sample), mean is rounded to 2 decimals.
 // Checked against 3 days of recorded HA values before use (95-99 % identical).
 struct NuStatWin {
-  static const int MAXN = 10;
-  float v[MAXN];
-  uint32_t t[MAXN];
+  // 2026-12-05: ring buffer sized per window. HA statistics sensors without sampling_size keep EVERY
+  // sample inside max_age (no 20 cap), so those windows get a cap above the source's top rate.
+  float *v;
+  uint32_t *t;
+  int head = 0;                         // index of the oldest sample
   int n = 0;
   int cap;
   uint32_t max_age_ms;
   float last = NAN;
-  NuStatWin(int cap_, uint32_t max_age_s) : cap(cap_ > MAXN ? MAXN : cap_), max_age_ms(max_age_s * 1000UL) {}
-  void drop_oldest() {
-    for (int i = 1; i < n; i++) { v[i - 1] = v[i]; t[i - 1] = t[i]; }
-    n--;
-  }
+  NuStatWin(int cap_, uint32_t max_age_s) : v(new float[cap_]), t(new uint32_t[cap_]), cap(cap_), max_age_ms(max_age_s * 1000UL) {}
+  void drop_oldest() { head = (head + 1) % cap; n--; }
   // call every tick with the current reading; returns the mean (NAN while empty)
   float feed(float x, uint32_t now) {
     if (std::isnan(x)) {
       last = NAN;                       // HA: unavailable is skipped, the next value counts as a change
     } else if (std::isnan(last) || x != last) {
       if (n == cap) drop_oldest();
-      v[n] = x; t[n] = now; n++;
+      const int i = (head + n) % cap;
+      v[i] = x; t[i] = now; n++;
       last = x;
     }
-    while (n > 1 && (uint32_t) (now - t[0]) > max_age_ms) drop_oldest();
+    while (n > 1 && (uint32_t) (now - t[head]) > max_age_ms) drop_oldest();
     if (n == 0) return NAN;
     double sum = 0;
-    for (int i = 0; i < n; i++) sum += v[i];
+    for (int k = 0; k < n; k++) sum += v[(head + k) % cap];
     return (float) (std::round(sum / n * 100.0) / 100.0);
   }
 };
@@ -74,4 +74,19 @@ static inline void nuaqi_led_write(L &it, NuLedDither &d, float r, float g, floa
     it[k].set_green_raw(out[1]);
     it[k].set_blue_raw(out[2]);
   }
+}
+
+// 2026-12-05: publish a computed value the way the windows need it. Quiet off: every change. Quiet on: only a
+// move of at least `band`. NAN goes out once, so HA shows the sensor unavailable instead of a frozen value.
+template<typename S>
+static inline void nu_pub(S *s, float val, float band, bool quiet) {
+  const float last = s->state;
+  if (std::isnan(val)) { if (!std::isnan(last)) s->publish_state(NAN); return; }
+  if (std::isnan(last) || (quiet ? std::fabs(val - last) >= band - 0.0001f : val != last)) s->publish_state(val);
+}
+// HA delta template: (current - mean) rounded; mean unknown -> 0 (the template falls back to past = current).
+static inline float nu_delta(float cur, float mean, float mult) {
+  if (std::isnan(cur)) return NAN;
+  if (std::isnan(mean)) return 0.0f;
+  return nuaqi_round(cur - mean, mult);
 }

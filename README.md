@@ -63,6 +63,9 @@ pulls it.
   unavailable, so nothing acts on a frozen reading.
 - **Failsafe:** if Home Assistant is gone for 30 minutes, the fan turns off. Otherwise it would hold
   its last speed and keep pulling in outdoor air with nothing watching humidity or air quality.
+- The 1-hour deltas (AH, PM AQI, NOx, VOC, PM1/2.5/4/10) are computed on the device with Home
+  Assistant's `statistics` rules ([`nuaqi_stats.h`](nuaqi_stats.h)). A "Quiet Publishing" switch also
+  widens the steps the duct probe reports in.
 
 ---
 
@@ -141,6 +144,10 @@ AirGradient ONE units moved from stock firmware to ESPHome with no cloud posting
   a hood drawing whose fan turns and whose air rises faster at each speed, the speed, how long it has run,
   and why it is on (cooking, oven door, clearing VOC/PM, humidity, fresh-air balance, ...), read from a
   Home Assistant template sensor that follows the hood automation's own rules.
+- The 1-hour, 5-minute and 10-minute averages and their deltas (CO2, humidity, temperature, VOC,
+  NOx, PM0.3/1/2.5/10), plus the 3-minute shorts, are computed on the device with Home Assistant's
+  `statistics` rules ([`nuaqi_stats.h`](nuaqi_stats.h)), keeping every sample in the window like Home
+  Assistant does. A "Quiet Publishing" switch sends them only when they move by a small step.
 - Pins and the EPA formula come from
   [MallocArray/airgradient_esphome](https://github.com/MallocArray/airgradient_esphome), copied in
   so a build never pulls remote code.

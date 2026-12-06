@@ -15,7 +15,7 @@ packages:
 esphome:
   name: fresh-air-aqi
   friendly_name: fresh-air-aqi
-  includes: [aci.h]
+  includes: [aci.h, nuaqi_stats.h]   # 2026-12-05: nuaqi_stats.h = HA-style window means
 esp32:
   board: esp32-s3-devkitc-1
   variant: esp32s3
@@ -92,6 +92,17 @@ time:
                                t.hour, t.minute, t.second,
                                format_hex_pretty(f).c_str());
                       return f;
+# 2026-12-05: OFF = as before. ON = the computed 1 h deltas and the supply-duct probe readings go to HA only on a
+# move of their band (probe: T 0.1 C, RH 0.3 %, VPD 0.02 kPa, AH 0.05 g/m3, dew point 0.3 F).
+switch:
+  - platform: template
+    name: "Quiet Publishing"
+    id: quiet_publishing
+    icon: "mdi:volume-low"
+    entity_category: "config"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
 globals:
   - id: cpu_speed
     type: int
@@ -149,6 +160,28 @@ esp32_ble_tracker:
             id(aci_fan_level).publish_state(aci::adv_level(x));
 
 script:
+  # 2026-12-05: HA's statistics windows (1 h mean, 20 samples, sample per change, keep_last_sample) and the
+  # delta templates, fed from the published readings. Runs on each reading and on the 10 s tick (expiry).
+  - id: fa_win_update
+    mode: single
+    then:
+      - lambda: |-
+          // 2026-12-05: HA keeps every sample of the hour (no sampling_size): cap 720 = one per 5 s
+          static NuStatWin w_ah(720, 3600), w_aqi(720, 3600), w_nox(720, 3600), w_voc(720, 3600),
+                           w_p1(720, 3600), w_p25(720, 3600), w_p4(720, 3600), w_p10(720, 3600);
+          const uint32_t now = millis();
+          const bool q = id(quiet_publishing).state;
+          auto st = [](sensor::Sensor *x) { return x->has_state() ? x->state : NAN; };
+          const float ah = st(id(a_h)), aqi = st(id(avg_pm_aqi)), v_nox = st(id(nox)), v_voc = st(id(voc));
+          const float p1 = st(id(pm_1_0)), p25 = st(id(pm_2_5)), p4 = st(id(pm_4_0)), p10 = st(id(pm_10_0));
+          nu_pub(id(fa_ah_delta),   nu_delta(ah,  w_ah.feed(ah, now),   100.0f), 0.02f, q);
+          nu_pub(id(fa_aqi_delta),  nu_delta(aqi, w_aqi.feed(aqi, now), 10.0f),  1.0f,  q);
+          nu_pub(id(fa_nox_delta),  nu_delta(v_nox, w_nox.feed(v_nox, now), 10.0f), 1.0f, q);
+          nu_pub(id(fa_voc_delta),  nu_delta(v_voc, w_voc.feed(v_voc, now), 10.0f), 1.0f, q);
+          nu_pub(id(fa_pm1_delta),  nu_delta(p1,  w_p1.feed(p1, now),   100.0f), 0.3f,  q);
+          nu_pub(id(fa_pm25_delta), nu_delta(p25, w_p25.feed(p25, now), 100.0f), 0.3f,  q);
+          nu_pub(id(fa_pm4_delta),  nu_delta(p4,  w_p4.feed(p4, now),   100.0f), 0.3f,  q);
+          nu_pub(id(fa_pm10_delta), nu_delta(p10, w_p10.feed(p10, now), 100.0f), 0.3f,  q);
   - id: fan_failsafe
     mode: restart
     then:
@@ -194,6 +227,10 @@ ble_client:
       - logger.log: "AC Infinity: disconnected"
 
 interval:
+  # 2026-12-05: window expiry, like HA's statistics timer
+  - interval: 10s
+    then:
+      - script.execute: fa_win_update
   # 2026-10-10: coil-probe staleness. No status frame / advert for 60 s (BLE link down, controller
   # busy) -> publish NAN once, so Home Assistant shows the probe unavailable instead of trusting a
   # frozen reading (the 85 F damper pause and the heat purge both act on it). Fresh frames resume
@@ -253,24 +290,36 @@ sensor:
       icon: "mdi:dots-circle"
       filters:
         - delta: 1.0
+      on_value:
+        then:
+          - script.execute: fa_win_update   # 2026-12-05
     pm_2_5:
       name: " PM <2.5µm"
       id: pm_2_5
       icon: "mdi:circle-medium"
       filters:
         - delta: 0.5     # 2026-10-10: was 1.0 (= 5.6 AQI steps in the Good band)
+      on_value:
+        then:
+          - script.execute: fa_win_update   # 2026-12-05
     pm_4_0:
       name: " PM <4µm"
       id: pm_4_0
       icon: "mdi:circle"
       filters:
         - delta: 1.0
+      on_value:
+        then:
+          - script.execute: fa_win_update   # 2026-12-05
     pm_10_0:
       name: " PM <10µm"
       id: pm_10_0
       icon: "mdi:circle-outline"
       filters:
         - delta: 1.0
+      on_value:
+        then:
+          - script.execute: fa_win_update   # 2026-12-05
     temperature:
       name: "Temperature"
       id: sen55_temp
@@ -299,6 +348,9 @@ sensor:
             alpha: 0.05
             send_every: 10
         - delta: 3.0
+      on_value:
+        then:
+          - script.execute: fa_win_update   # 2026-12-05
     nox_index:
       name: "NOX"
       id: nox
@@ -309,6 +361,9 @@ sensor:
         gating_max_duration_minutes: 1440  # 2026-10-10: was 240 - an overnight plume (6-8 h) must stay high, not be learned as normal (SEN55 default 720)
         std_initial: 50                     # no effect on NOx; Sensirion: must be 50
         gain_factor: 230                    # Sensirion default
+      on_value:
+        then:
+          - script.execute: fa_win_update   # 2026-12-05
       # 2026-11-27: raw gas signals (SEN5x "Read Measured Raw Values" 0x03D2: RH*100, T*200, SRAW_VOC, SRAW_NOX).
       # Read right after the normal measurement read (NOx is published last, before the VOC baseline save), so the
       # two commands never interleave. Shows whether the NOx index follows the gas signal or the algorithm baseline.
@@ -358,6 +413,9 @@ sensor:
     icon: "mdi:water-opacity"
     unit_of_measurement: "g/m³"
     accuracy_decimals: 2
+    on_value:
+      then:
+        - script.execute: fa_win_update   # 2026-12-05
   - platform: template
     name: "*Dew Point*"
     id: dew_point
@@ -435,6 +493,9 @@ sensor:
       };
       float a25 = sub(c25, T25, 6), a10 = sub(c10, T10, 6);
       return a25 > a10 ? a25 : a10;
+    on_value:
+      then:
+        - script.execute: fa_win_update   # 2026-12-05
   - platform: wifi_signal
     update_interval: 60s
     id: wifi_signal_raw
@@ -470,6 +531,67 @@ sensor:
       - lambda: return (x * 1.8) + 32;
     unit_of_measurement: "°F"
     entity_category: "diagnostic"
+  # 2026-12-05: HA's 1 h statistics windows and delta templates, computed here (script fa_win_update)
+  - platform: template
+    name: "AH Delta"
+    id: fa_ah_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "g/m³"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "Avg PM AQI Delta"
+    id: fa_aqi_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "AQI"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "NOx Delta"
+    id: fa_nox_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "VOC Delta"
+    id: fa_voc_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "PM1 Delta"
+    id: fa_pm1_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "μg/m³"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "PM2.5 Delta"
+    id: fa_pm25_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "μg/m³"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "PM4 Delta"
+    id: fa_pm4_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "μg/m³"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "PM10 Delta"
+    id: fa_pm10_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "μg/m³"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
   - platform: uptime
     name: Uptime
     id: sys_uptime
@@ -551,7 +673,12 @@ sensor:
     filters:
       # 2026-10-10: average the ~1 Hz frames instead of keeping 1 in 3; NAN (stale) passes through
       - throttle_average: 5s
-      - delta: 0.05
+      - lambda: |-
+          static float last = NAN;
+          const float band = id(quiet_publishing).state ? 0.1f : 0.05f;
+          if (isnan(x)) { last = NAN; return x; }
+          if (band <= 0.0f || isnan(last) || fabsf(x - last) >= band - 0.0001f) { last = x; return x; }
+          return {};
   - platform: template
     id: aci_hum
     name: "Supply Duct Humidity"
@@ -564,7 +691,12 @@ sensor:
     filters:
       # 2026-10-10: average the ~1 Hz frames instead of keeping 1 in 3; NAN (stale) passes through
       - throttle_average: 5s
-      - delta: 0.1
+      - lambda: |-
+          static float last = NAN;
+          const float band = id(quiet_publishing).state ? 0.3f : 0.1f;
+          if (isnan(x)) { last = NAN; return x; }
+          if (band <= 0.0f || isnan(last) || fabsf(x - last) >= band - 0.0001f) { last = x; return x; }
+          return {};
   - platform: template
     id: aci_vpd
     name: "Supply Duct VPD"
@@ -579,7 +711,12 @@ sensor:
     filters:
       # 2026-10-10: average the ~1 Hz frames instead of keeping 1 in 3; NAN (stale) passes through
       - throttle_average: 5s
-      - delta: 0.01
+      - lambda: |-
+          static float last = NAN;
+          const float band = id(quiet_publishing).state ? 0.02f : 0.01f;
+          if (isnan(x)) { last = NAN; return x; }
+          if (band <= 0.0f || isnan(last) || fabsf(x - last) >= band - 0.0001f) { last = x; return x; }
+          return {};
   # Seconds since the last status frame. Should sit at 0-1 while connected,
   # since the controller pushes one per second. Anything climbing means the
   # notify subscription has dropped.
@@ -594,6 +731,10 @@ sensor:
     lambda: |-
       if (id(aci_last_adv) == 0) return NAN;
       return (millis() - id(aci_last_adv)) / 1000.0f;
+    filters:      # 2026-12-05: was every 10 s (6,300 rows a day); nothing reads it
+      - or:
+          - delta: 3
+          - throttle: 300s
   # Supply dew point sets the moisture floor the house can reach, and warns
   # about condensation on any surface colder than it.
   - platform: template
@@ -614,7 +755,12 @@ sensor:
       float td_c = (243.12f * gamma) / (17.62f - gamma);
       return (td_c * 9.0f / 5.0f) + 32.0f;
     filters:
-      - delta: 0.2
+      - lambda: |-
+          static float last = NAN;
+          const float band = id(quiet_publishing).state ? 0.3f : 0.2f;
+          if (isnan(x)) { last = NAN; return x; }
+          if (band <= 0.0f || isnan(last) || fabsf(x - last) >= band - 0.0001f) { last = x; return x; }
+          return {};
   # Derived, so the probe speaks the same language as the rest of your system.
   - platform: absolute_humidity
     name: "Supply Duct Absolute Humidity"
@@ -624,6 +770,13 @@ sensor:
     icon: "mdi:water-opacity"
     unit_of_measurement: "g/m³"
     accuracy_decimals: 2
+    filters:
+      - lambda: |-
+          static float last = NAN;
+          const float band = id(quiet_publishing).state ? 0.05f : 0.0f;
+          if (isnan(x)) { last = NAN; return x; }
+          if (band <= 0.0f || isnan(last) || fabsf(x - last) >= band - 0.0001f) { last = x; return x; }
+          return {};
   # RSSI of the live BLE connection (2026-10-11). Was platform ble_rssi, which reads the controller's
   # advertisements - but the Controller 69 Pro stops advertising once it accepts our connection, so the
   # sensor (and BLE Signal Quality) stayed Unknown whenever the link was up. Swings with multipath, so it

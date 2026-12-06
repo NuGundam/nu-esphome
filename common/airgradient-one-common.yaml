@@ -1,11 +1,18 @@
 # =======================================================
-# AIRGRADIENT-ONE-COMMON v0.11 - shared package for AirGradient ONE (I-9PSL) units
+# AIRGRADIENT-ONE-COMMON v0.13 - shared package for AirGradient ONE (I-9PSL) units
 # ESP32-C3-MINI + SenseAir S8 (CO2) + PMS5003 (PM) + SHT40 (T/RH) + SGP41 (VOC/NOx)
 # + 1.3" SH1106 OLED + 11x WS2812 bar + button on GPIO9 + external watchdog on GPIO2.
 #
 # NU-AQI-3 behaviour on AirGradient hardware (no web dashboard). Pins and the EPA
 # PM2.5 formula come from github.com/MallocArray/airgradient_esphome (config 5.3.6),
 # copied here so a build never pulls remote code.
+#
+# v0.13 (2026-12-05): 1 h / 5 / 10 min windows hold every sample like HA (no sampling_size there), not 20.
+# v0.12 (2026-12-05): the HA statistics windows and delta templates of these units are computed here
+#   (NuStatWin in nuaqi_stats.h, Home Assistant's own rules) from the values HA receives: 1 h / 5 / 10 min
+#   means of CO2, humidity, NOx, PM0.3, PM1, PM10, PM2.5, temperature, VOC -> "... Delta" (reading - mean,
+#   1 decimal, temperature in F) and "VOC Stats" (1 h VOC mean); 3-min / 4-sample "... Short" means of CO2,
+#   VOC, NOx, PM2.5. "Quiet Publishing" (default off = every change) sends them only on a move of a band.
 #
 # Each device's yaml sets substitutions and includes this file:
 #   substitutions:
@@ -75,6 +82,7 @@ esphome:
   friendly_name: ${friendly_name}
   includes:
     - nuaqi_helpers.h       # WiFi TX power read / set
+    - nuaqi_stats.h         # v0.12: HA-style window means (NuStatWin), nu_pub / nu_delta
   on_boot:
     - priority: -100
       then:
@@ -279,6 +287,14 @@ switch:
     entity_category: "config"
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
+  # v0.12: OFF = the computed windows go to HA on every change. ON = only on a move of their band.
+  - platform: template
+    name: "Quiet Publishing"
+    id: quiet_publishing
+    icon: "mdi:volume-low"
+    entity_category: "config"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
 
 number:
   # Fixed part of the offset (C). 0 = reads like the stock firmware until calibrated.
@@ -492,6 +508,7 @@ sensor:
         then:
           - lambda: |-
               if (!isnan(x) && x > 0) id(sensor_ready) = true;
+          - script.execute: ag_win_update      # v0.12
 
   - platform: pmsx003
     type: PMSX003
@@ -503,6 +520,9 @@ sensor:
       unit_of_measurement: "μg/m³"
       filters:
         - throttle_average: 60s
+      on_value:
+        then:
+          - script.execute: ag_win_update      # v0.12
     pm_2_5:
       id: pm_2_5_raw
       internal: true
@@ -512,6 +532,9 @@ sensor:
       unit_of_measurement: "μg/m³"
       filters:
         - throttle_average: 60s
+      on_value:
+        then:
+          - script.execute: ag_win_update      # v0.12
     pm_0_3um:
       name: "PM0.3"
       id: pm_0_3um
@@ -519,6 +542,9 @@ sensor:
       unit_of_measurement: "particles/dL"
       filters:
         - throttle_average: 60s
+      on_value:
+        then:
+          - script.execute: ag_win_update      # v0.12
 
   # EPA 2021 correction, as the stock firmware applies it to PM2.5
   - platform: template
@@ -550,6 +576,9 @@ sensor:
         r = 2.966f + 0.69f * pm + 8.84e-4f * pm * pm;
       }
       return r <= 0.0f ? 0.0f : r;
+    on_value:
+      then:
+        - script.execute: ag_win_update      # v0.12
 
   - platform: sht4x
     address: 0x44
@@ -560,6 +589,9 @@ sensor:
       filters:
         # get_raw_state() elsewhere reads the uncompensated value, so no feedback loop
         - lambda: return x - id(temp_offset_current);
+      on_value:
+        then:
+          - script.execute: ag_win_update      # v0.12
     humidity:
       name: "Humidity"
       id: humidity
@@ -573,6 +605,9 @@ sensor:
             auto ps = [](float t) { return expf(17.62f * t / (243.12f + t)); };
             float rh = x * ps(t_meas) / ps(t_true);
             return rh > 100.0f ? 100.0f : (rh < 0.0f ? 0.0f : rh);
+      on_value:
+        then:
+          - script.execute: ag_win_update      # v0.12
 
   - platform: sgp4x
     update_interval: 10s        # v0.7: was 60s; the two throttles keep one value a minute
@@ -583,6 +618,9 @@ sensor:
         learning_time_offset_hours: ${voc_learning_offset}
       filters:
         - throttle: 55s
+      on_value:
+        then:
+          - script.execute: ag_win_update      # v0.12
       # v0.7: every value (one per 10 s) also goes to "VOC Fast" below
       on_raw_value:
         then:
@@ -600,6 +638,9 @@ sensor:
         learning_time_offset_hours: ${nox_learning_offset}
       filters:
         - throttle: 55s
+      on_value:
+        then:
+          - script.execute: ag_win_update      # v0.12
     compensation:
       temperature_source: temp
       humidity_source: humidity
@@ -766,6 +807,118 @@ sensor:
       - delta: 0.1
     lambda: |-
       return nuaqi_wifi_tx_power_dbm();
+
+  # v0.12: HA's statistics windows and delta templates, computed here (script ag_win_update)
+  - platform: template
+    name: "CO2 Short"
+    id: ag_co2_short
+    icon: "mdi:molecule-co2"
+    unit_of_measurement: "ppm"
+    device_class: carbon_dioxide
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "VOC Short"
+    id: ag_voc_short
+    icon: "mdi:flask-outline"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "NOx Short"
+    id: ag_nox_short
+    icon: "mdi:smog"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "PM2.5 Short"
+    id: ag_pm25_short
+    unit_of_measurement: "μg/m³"
+    device_class: pm25
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "VOC Stats"
+    id: ag_voc_stats
+    icon: "mdi:flask-outline"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "CO2 Delta"
+    id: ag_co2_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "ppm"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "Humidity Delta"
+    id: ag_hum_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "NOx Delta"
+    id: ag_nox_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "PM0.3 Delta"
+    id: ag_pm03_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "p/dL"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "PM1 Delta"
+    id: ag_pm1_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "μg/m³"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "PM10 Delta"
+    id: ag_pm10_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "μg/m³"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "PM2.5 Delta"
+    id: ag_pm25_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "μg/m³"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "Temperature Delta"
+    id: ag_temp_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "°F"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    name: "VOC Delta"
+    id: ag_voc_delta
+    icon: "mdi:delta"
+    unit_of_measurement: "idx"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
 
 text_sensor:
   - platform: homeassistant     # v0.9: fresh-air damper (open / opening = Fresh Air)
@@ -1011,6 +1164,10 @@ display:
           it.printf(128, 48, id(open_sans_14), TextAlign::TOP_RIGHT, "%.0f", id(pm_0_3um).state);
 
 interval:
+  # v0.12: window expiry, like HA's statistics timer
+  - interval: 10s
+    then:
+      - script.execute: ag_win_update
   # External hardware watchdog: must be pulsed or it resets the board
   - interval: 2.5min
     then:
@@ -1168,6 +1325,40 @@ button:
       - senseair.background_calibration_result: senseair_co2
 
 script:
+  # v0.12: HA's statistics windows (mean, sample per change, newest N, keep_last_sample) and delta templates,
+  # fed from the published readings - exactly what HA receives. Runs on each reading and on the 10 s tick
+  # (expiry). Windows: 1 h CO2 / RH / NOx / T / VOC, 5 min PM0.3 / PM1 / PM2.5, 10 min PM10 (20 samples);
+  # shorts 4 samples / 3 min. Temperature in F, as HA holds it.
+  - id: ag_win_update
+    mode: single
+    then:
+      - lambda: |-
+          // 2026-12-05: HA keeps every sample in max_age (no sampling_size); sources publish <= 1/min
+          static NuStatWin w_co2(120, 3600), w_hum(120, 3600), w_nox(120, 3600), w_t(120, 3600), w_voc(120, 3600),
+                           w_p03(30, 300), w_p1(30, 300), w_p25(30, 300), w_p10(30, 600),
+                           s_co2(4, 180), s_voc(4, 180), s_nox(4, 180), s_p25(4, 180);
+          const uint32_t now = millis();
+          const bool q = id(quiet_publishing).state;
+          auto st = [](sensor::Sensor *x) { return x->has_state() ? x->state : NAN; };
+          // locals carry a v_ prefix: id(co2) expands to the global "co2", which a local of that name would hide
+          const float v_co2 = st(id(co2)), v_hum = st(id(humidity)), v_nox = st(id(nox)), v_voc = st(id(voc));
+          const float p03 = st(id(pm_0_3um)), p1 = st(id(pm_1_0)), p25 = st(id(pm_2_5)), p10 = st(id(pm_10_0));
+          const float tc = st(id(temp)), tf = std::isnan(tc) ? NAN : tc * 1.8f + 32.0f;
+          const float m_voc = w_voc.feed(v_voc, now);
+          nu_pub(id(ag_co2_delta),  nu_delta(v_co2, w_co2.feed(v_co2, now), 10.0f), 1.0f, q);
+          nu_pub(id(ag_hum_delta),  nu_delta(v_hum, w_hum.feed(v_hum, now), 10.0f), 0.3f, q);
+          nu_pub(id(ag_nox_delta),  nu_delta(v_nox, w_nox.feed(v_nox, now), 10.0f), 1.0f, q);
+          nu_pub(id(ag_temp_delta), nu_delta(tf,    w_t.feed(tf, now),      10.0f), 0.2f, q);
+          nu_pub(id(ag_voc_delta),  nu_delta(v_voc, m_voc,                  10.0f), 1.0f, q);
+          nu_pub(id(ag_pm03_delta), nu_delta(p03, w_p03.feed(p03, now), 10.0f), 2.0f, q);
+          nu_pub(id(ag_pm1_delta),  nu_delta(p1,  w_p1.feed(p1, now),   10.0f), 0.3f, q);
+          nu_pub(id(ag_pm25_delta), nu_delta(p25, w_p25.feed(p25, now), 10.0f), 0.3f, q);
+          nu_pub(id(ag_pm10_delta), nu_delta(p10, w_p10.feed(p10, now), 10.0f), 0.3f, q);
+          nu_pub(id(ag_voc_stats),  m_voc, 1.0f, q);
+          nu_pub(id(ag_co2_short),  s_co2.feed(v_co2, now), 2.0f, q);
+          nu_pub(id(ag_voc_short),  s_voc.feed(v_voc, now), 1.0f, q);
+          nu_pub(id(ag_nox_short),  s_nox.feed(v_nox, now), 1.0f, q);
+          nu_pub(id(ag_pm25_short), s_p25.feed(p25, now), 0.2f, q);
   # v0.9: main HVAC run, same order as the HVAC card
   - id: hvac_eval
     mode: queued
