@@ -72,11 +72,12 @@ substitutions:
   ap_password: !secret ap_password
   bme_address: "0x77"           # SDO open on most 6-pin boards; 0x76 with SDO to GND. Check the boot I2C scan.
   aqi_led_brightness: "40%"     # AQI LED; it sits inside a closed cabinet
-  wifi_tx_power: 14dB           # inside a closed cabinet; lower = less heat next to the sensors
+  wifi_tx_power: 20dB   # 2026-12-06: start-up value AND the ceiling (the radio never goes above it at run time); common/wifi-power.yaml lowers it
 
 packages:
   wifi_diag: !include common/wifi-diag.yaml   # BSSID / Access Point / reconnects / TX power
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
+  wifi_power: !include common/wifi-power.yaml   # sleep the radio on a healthy link, wake it on trouble (2026-12-06)
   # Climate + gas sensor: keep ONE of these two lines.
   bme: !include common/nu-trash-bme688-scan.yaml   # v0.6: gas scan (no BSEC)
   # bme: !include common/nu-trash-bme688.yaml      # BSEC: IAQ Static, no scan

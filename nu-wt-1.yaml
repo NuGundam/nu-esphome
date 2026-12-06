@@ -1,6 +1,7 @@
 packages:
   wifi_diag: !include common/wifi-diag.yaml   # BSSID / Access Point / reconnects / TX power (2026-11-07)
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
+  wifi_power: !include common/wifi-power.yaml   # sleep the radio on a healthy link, wake it on trouble (2026-12-06)
 
 esphome:
   name: nu-wt-1

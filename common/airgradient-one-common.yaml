@@ -1,5 +1,7 @@
 # =======================================================
-# AIRGRADIENT-ONE-COMMON v0.14 - shared package for AirGradient ONE (I-9PSL) units
+# AIRGRADIENT-ONE-COMMON v0.15 - shared package for AirGradient ONE (I-9PSL) units
+# v0.15 (2026-12-06): the adaptive TX loop, its switch and setpoint moved to common/wifi-power.yaml
+#   (each device yaml includes it): radio sleep on a healthy link, awake + full power on trouble.
 # ESP32-C3-MINI + SenseAir S8 (CO2) + PMS5003 (PM) + SHT40 (T/RH) + SGP41 (VOC/NOx)
 # + 1.3" SH1106 OLED + 11x WS2812 bar + button on GPIO9 + external watchdog on GPIO2.
 #
@@ -121,7 +123,7 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   # Boot value only: the adaptive loop moves it between 8.5 and 20 dBm
-  output_power: 8.5dB
+  output_power: 20dB   # 2026-12-06: start-up value AND the ceiling (the radio never goes above it at run time); common/wifi-power.yaml lowers it
   fast_connect: true
   reboot_timeout: 15min
   power_save_mode: NONE
@@ -213,10 +215,6 @@ globals:
     type: float
     restore_value: no
     initial_value: 'NAN'
-  - id: wifi_power_setpoint
-    type: float
-    restore_value: yes
-    initial_value: '8.5'
 
 time:
   - platform: homeassistant
@@ -282,13 +280,6 @@ switch:
     entity_category: "config"
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
-  - platform: template
-    name: "Adaptive WiFi TX Power"
-    id: adaptive_wifi_power
-    icon: "mdi:wifi-cog"
-    entity_category: "config"
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
   # v0.12: OFF = the computed windows go to HA on every change. ON = only on a move of their band.
   - platform: template
     name: "Quiet Publishing"
@@ -1249,20 +1240,6 @@ interval:
           id(nowcast_pm25) = nowcast(c25, n);
           id(nowcast_pm10) = nowcast(c10a, n);
 
-  # Adaptive WiFi TX power: up fast on a weak link, down slowly on a strong one
-  - interval: 60s
-    then:
-      - lambda: |-
-          if (!id(adaptive_wifi_power).state) return;
-          float q = id(wifi_quality).state;
-          if (!wifi::global_wifi_component->is_connected() || isnan(q)) q = 0.0f;
-          float p = id(wifi_power_setpoint);
-          if (q < 55.0f)      p += 2.0f;
-          else if (q > 75.0f) p -= 0.5f;
-          if (p < 8.5f)  p = 8.5f;
-          if (p > 20.0f) p = 20.0f;
-          id(wifi_power_setpoint) = p;
-          nuaqi_wifi_set_tx_power_dbm(p);
 
   # Combined level: NU-AQI-3 thresholds, worst of the four. score = level + how far through it,
   # so level = ceil(score) - 1 gives the same answer as the <= ladders on NU-AQI-3.

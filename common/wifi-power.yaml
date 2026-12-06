@@ -1,0 +1,52 @@
+# =======================================================
+# WIFI-POWER v1.0 (2026-12-06) - link-aware Wi-Fi power control (wifi_power.h has the rules).
+# Replaces common/wifi-adaptive.yaml and the "Adaptive WiFi TX Power" loops that sat inside
+# nuaqi-common, nu-aqi-3 and airgradient-one-common.
+#
+#   packages:
+#     wifi_power: !include common/wifi-power.yaml
+# and keep wifi_power.h next to the yamls. Set  power_save_mode: none  in the device's wifi: block:
+# that is only the start-up value, this package turns radio sleep on once the link has proved healthy.
+#
+# Healthy link  -> radio sleeps between beacons (cool chip), transmit power follows the signal.
+# Trouble       -> receiver always on + full power for 2 h (4, 8, 16, 24 h on repeats).
+# Entities: switch "Adaptive WiFi TX Power" (same entity as before; off = always awake, power left
+# alone) and text "WiFi Power" (save / awake: reason). Optional substitutions: wp_tx_min, wp_tx_max.
+# =======================================================
+substitutions:
+  wp_tx_min: "11.0"
+  wp_tx_max: "20.0"
+
+esphome:
+  includes:
+    - wifi_power.h
+
+globals:
+  - id: wp_strikes
+    type: int
+    restore_value: yes
+    initial_value: '0'
+
+switch:
+  - platform: template
+    name: "Adaptive WiFi TX Power"
+    id: wp_enabled
+    icon: "mdi:wifi-cog"
+    entity_category: "config"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+text_sensor:
+  - platform: template
+    name: "WiFi Power"
+    id: wp_status
+    icon: "mdi:wifi-arrow-up-down"
+    entity_category: "diagnostic"
+    update_interval: never
+
+interval:
+  - interval: 10s
+    then:
+      - lambda: |-
+          if (nu_wp().tick(id(wp_enabled).state, ${wp_tx_min}f, ${wp_tx_max}f, id(wp_strikes)))
+            id(wp_status).publish_state(nu_wp().status);

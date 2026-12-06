@@ -369,9 +369,13 @@ Some things to know first:
   [`common/wifi-steer.yaml`](common/wifi-steer.yaml). ESPHome's own roaming checks three times
   after a connect and then stops, so a device that joined a far mesh node stays there. This keeps
   checking while the signal is under -60 dBm and moves only to a node at least 10 dB stronger.
-- **Wi-Fi power:** [`common/wifi-adaptive.yaml`](common/wifi-adaptive.yaml) is the NU-AQI adaptive
-  transmit power as a package for other ESP32s (`nu-presence-24ghz-1` uses it): once a minute it adds
-  2 dBm on a weak link and takes off 0.5 dBm on a strong one, between 8.5 and 20 dBm. Less power, less heat.
+- **Wi-Fi power:** [`common/wifi-power.yaml`](common/wifi-power.yaml) + [`wifi_power.h`](wifi_power.h)
+  run on every Wi-Fi device. An always-on receiver is what heats the chip (one unit fell from 154 °F to
+  115 °F with modem sleep alone), so the radio sleeps between beacons while the link is healthy. The
+  unit wakes it by itself on trouble while sleeping (Wi-Fi lost, three Home Assistant API drops in
+  30 min, or signal under -72 dBm) and stays awake 2 h, then 4, 8, 16, 24 h on repeats. Transmit power
+  follows the smoothed signal (8.5 dBm at -40 dBm, 20 dBm at -60 dBm and weaker). The radio never goes
+  above the yaml `output_power`, so every device starts at 20 dB and the code lowers it.
 - **Mains and HVAC:** the hood and damper builds switch real loads. Wire them safely and at your own risk.
 
 ## Credits

@@ -86,6 +86,7 @@ packages:
   wifi_diag: !include common/wifi-diag.yaml         # BSSID / Access Point / reconnects / TX power
   radar: !include common/ld2450-presence.yaml       # NU-Presence-24GHz-2 logic
   wifi_steer: !include common/wifi-steer.yaml       # keep on the strongest mesh node
+  wifi_power: !include common/wifi-power.yaml   # sleep the radio on a healthy link, wake it on trouble (2026-12-06)
 
 # Keeps _esphomelib in mDNS next to the _http service from the USE_WEBSERVER flags,
 # so the Device Builder sees the device.

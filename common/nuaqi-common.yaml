@@ -1,5 +1,7 @@
 # =======================================================
-# NUAQI-COMMON  v2.12 — shared package for NU-AQI-1/2/4/5/6
+# NUAQI-COMMON  v2.13 — shared package for NU-AQI-1/2/4/5/6
+# v2.13 (2026-12-06): the adaptive TX loop, its switch and setpoint moved to common/wifi-power.yaml
+#   (each device yaml includes it): radio sleep on a healthy link, awake + full power on trouble.
 # (SHT40 + SGP41 + SCD40 units; NU-AQI-3 SEN66 unit is standalone)
 #
 # Each device's yaml sets substitutions and includes this file:
@@ -79,7 +81,7 @@ wifi:
   # adjusts power at runtime between 17 and 20 dBm based on link quality.
   # v2.5 (2026-11-30): was 8.5 dBm. The router heard AQI-1/4/5 at -67..-71 dBm and
   # HA lost their API link 90-300 times in 4 days (ping loss up to 8.7 %).
-  output_power: 17dB
+  output_power: 20dB   # 2026-12-06: start-up value AND the ceiling (the radio never goes above it at run time); common/wifi-power.yaml lowers it
   fast_connect: true
   # reboot if WiFi stays down 15 min (a wedged stack otherwise never recovers)
   reboot_timeout: 15min
@@ -137,11 +139,6 @@ globals:
     type: float
     restore_value: no
     initial_value: '0.0'
-  # Adaptive WiFi TX power setpoint (dBm); survives reboot
-  - id: wifi_power_setpoint
-    type: float
-    restore_value: yes
-    initial_value: '17.0'
   # Current dynamic temperature correction in °C, recomputed every 30s
   - id: temp_offset_dynamic
     type: float
@@ -165,14 +162,6 @@ switch:
           id: aqi_brightness
           value: '1.0'
       - script.execute: update_aqi_led
-  # Enables the runtime WiFi power control loop (see interval:).
-  - platform: template
-    name: "Adaptive WiFi TX Power"
-    id: adaptive_wifi_power
-    icon: "mdi:wifi-cog"
-    entity_category: "config"
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
   # v2.7: OFF = every 10 s reading goes to HA (as before). ON = only moves of a band (see header).
   - platform: template
     name: "Quiet Publishing"
@@ -865,24 +854,6 @@ interval:
           float d = esp_c - t_raw;
           if (d < 0.0f) d = 0.0f;
           id(temp_offset_dynamic) = coeff * d;
-  # Adaptive WiFi TX power: steps up fast on a weak link, trims slowly
-  # when comfortably strong, so each unit finds its own minimum heat.
-  # Runtime driver call — output_power: in wifi: is just the boot value.
-  - interval: 60s
-    then:
-      - lambda: |-
-          if (!id(adaptive_wifi_power).state) return;
-          float q = id(wifi_quality).state;
-          // link down or no reading yet = weak link -> step power up (the quality sensor
-          // keeps its last good value while disconnected, so it can't be trusted then)
-          if (!wifi::global_wifi_component->is_connected() || isnan(q)) q = 0.0f;
-          float p = id(wifi_power_setpoint);
-          if (q < 55.0f)      p += 2.0f;   // weak link: step up fast
-          else if (q > 75.0f) p -= 0.5f;   // strong link: trim slowly
-          if (p < 17.0f) p = 17.0f;   // v2.5 floor (was 8.5): the AP hears these units weakly
-          if (p > 20.0f) p = 20.0f;
-          id(wifi_power_setpoint) = p;
-          nuaqi_wifi_set_tx_power_dbm(p);  // re-asserted every pass
   - interval: 10s
     then:
       - script.execute: win_update

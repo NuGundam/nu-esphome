@@ -22,6 +22,7 @@
 packages:
   wifi_diag: !include common/wifi-diag.yaml   # BSSID / Access Point / reconnects / TX power (2026-11-07)
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
+  wifi_power: !include common/wifi-power.yaml   # sleep the radio on a healthy link, wake it on trouble (2026-12-06)
 
 esphome:
   name: main-zone-controller
@@ -57,7 +58,7 @@ ota:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
-  output_power: 14.0dB
+  output_power: 20dB   # 2026-12-06: start-up value AND the ceiling (the radio never goes above it at run time); common/wifi-power.yaml lowers it
   fast_connect: true
   # reboot if WiFi stays down 15 min (a wedged stack otherwise never recovers)
   reboot_timeout: 15min

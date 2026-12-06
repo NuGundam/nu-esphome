@@ -1,5 +1,5 @@
 # =======================================================
-# NU-Presence-24GHz-1  v2.10 (2026-12-06, LED + gate energies stay on the unit, distances/energies to HA on 10 s / larger steps; v2.9 2026-12-02 gate energies to HA every 10 s; v2.8 2026-11-27 page v1.19 "Rotate view"; v2.7 person filter v1.4 tied to Occupied, adaptive Wi-Fi TX power) - HLK-LD2410C 24 GHz presence radar on a
+# NU-Presence-24GHz-1  v2.12 (2026-12-06 heat test: wifi power_save light) v2.11 (2026-12-06 heat test: cpu 80 MHz) v2.10 (2026-12-06, LED + gate energies stay on the unit, distances/energies to HA on 10 s / larger steps; v2.9 2026-12-02 gate energies to HA every 10 s; v2.8 2026-11-27 page v1.19 "Rotate view"; v2.7 person filter v1.4 tied to Occupied, adaptive Wi-Fi TX power) - HLK-LD2410C 24 GHz presence radar on a
 # Waveshare ESP32-S3-LCD-1.47B (ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, 172x320 ST7789 LCD).
 # Moved from the Arduino Nano ESP32 (v1.13); every entity name is kept so HA keeps its entity ids.
 # The board used to run "nu-esp32-s3-lcd-1" (clock / Wi-Fi screen + unused "AQI LED").
@@ -52,7 +52,7 @@ substitutions:
 packages:
   wifi_diag: !include common/wifi-diag.yaml   # BSSID / Access Point / reconnects / TX power (2026-11-07)
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
-  wifi_adaptive: !include common/wifi-adaptive.yaml   # v2.6: adaptive Wi-Fi TX power like the AQ units (less heat)
+  wifi_power: !include common/wifi-power.yaml   # sleep the radio on a healthy link, wake it on trouble (2026-12-06)
   human_filter: !include common/human-filter.yaml   # v2.4: Person present (learned background + travel)
 
 # Keeps _esphomelib in mDNS next to the _http service from the USE_WEBSERVER flags (2026-11-07).
@@ -112,7 +112,7 @@ esp32:
   board: esp32-s3-devkitc-1
   variant: esp32s3
   flash_size: 16MB
-  cpu_frequency: 160MHz         # 80 MHz was plenty for the radar alone; the LCD redraw wants more
+  cpu_frequency: 80MHz          # v2.11 heat test (2026-12-06): was 160MHz (screen-dark MCU 156 F vs 98 F on the Nano at 80)
   framework:
     type: esp-idf
     advanced:
@@ -144,7 +144,7 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   fast_connect: true
-  power_save_mode: none
+  power_save_mode: none   # start-up value; common/wifi-power.yaml turns radio sleep on when the link is healthy
   reboot_timeout: 15min
   ap:
     ssid: ${ap_ssid}

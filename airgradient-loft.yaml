@@ -1,6 +1,7 @@
 # AirGradient Loft - device-specific values only.
 # All logic lives in common/airgradient-one-common.yaml.
 substitutions:
+  wp_tx_min: "8.5"   # these two reach the router at 8.5 dBm (wifi-power floor)
   device_name: airgradient-loft
   friendly_name: AirGradient Loft
   api_key: !secret api_key
@@ -11,3 +12,4 @@ substitutions:
 packages:
   ag_common: !include common/airgradient-one-common.yaml
   wifi_steer: !include common/wifi-steer.yaml   # keep on the strongest mesh node (2026-11-19)
+  wifi_power: !include common/wifi-power.yaml   # sleep the radio on a healthy link, wake it on trouble (2026-12-06)
