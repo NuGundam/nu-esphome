@@ -1,5 +1,5 @@
 # =======================================================
-# AIRGRADIENT-ONE-COMMON v0.13 - shared package for AirGradient ONE (I-9PSL) units
+# AIRGRADIENT-ONE-COMMON v0.14 - shared package for AirGradient ONE (I-9PSL) units
 # ESP32-C3-MINI + SenseAir S8 (CO2) + PMS5003 (PM) + SHT40 (T/RH) + SGP41 (VOC/NOx)
 # + 1.3" SH1106 OLED + 11x WS2812 bar + button on GPIO9 + external watchdog on GPIO2.
 #
@@ -7,6 +7,8 @@
 # PM2.5 formula come from github.com/MallocArray/airgradient_esphome (config 5.3.6),
 # copied here so a build never pulls remote code.
 #
+# v0.14 (2026-12-06): "Absolute Humidity" rounded to 0.01 and sent on 0.02 g/m3 moves (it replaces HA's
+#   Kitchen AH template; unrounded it changed with every reading).
 # v0.13 (2026-12-05): 1 h / 5 / 10 min windows hold every sample like HA (no sampling_size there), not 20.
 # v0.12 (2026-12-05): the HA statistics windows and delta templates of these units are computed here
 #   (NuStatWin in nuaqi_stats.h, Home Assistant's own rules) from the values HA receives: 1 h / 5 / 10 min
@@ -667,6 +669,9 @@ sensor:
     icon: "mdi:water-opacity"
     unit_of_measurement: "g/m³"
     accuracy_decimals: 2
+    filters:                    # v0.14
+      - lambda: return roundf(x * 100.0f) / 100.0f;
+      - delta: 0.02
 
   - platform: template
     name: "AQI Feels Like Temp"

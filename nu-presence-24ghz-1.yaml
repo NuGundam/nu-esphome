@@ -1,5 +1,5 @@
 # =======================================================
-# NU-Presence-24GHz-1  v2.9 (2026-12-02, gate energies to HA every 10 s; v2.8 2026-11-27 page v1.19 "Rotate view"; v2.7 person filter v1.4 tied to Occupied, adaptive Wi-Fi TX power) - HLK-LD2410C 24 GHz presence radar on a
+# NU-Presence-24GHz-1  v2.10 (2026-12-06, LED + gate energies stay on the unit, distances/energies to HA on 10 s / larger steps; v2.9 2026-12-02 gate energies to HA every 10 s; v2.8 2026-11-27 page v1.19 "Rotate view"; v2.7 person filter v1.4 tied to Occupied, adaptive Wi-Fi TX power) - HLK-LD2410C 24 GHz presence radar on a
 # Waveshare ESP32-S3-LCD-1.47B (ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, 172x320 ST7789 LCD).
 # Moved from the Arduino Nano ESP32 (v1.13); every entity name is kept so HA keeps its entity ids.
 # The board used to run "nu-esp32-s3-lcd-1" (clock / Wi-Fi screen + unused "AQI LED").
@@ -343,40 +343,40 @@ sensor:
       on_raw_value:
         - lambda: 'id(raw_dist) = x;'
       filters:
-        - throttle_average: 2s
-        - delta: 10
+        - throttle_average: 10s    # v2.10: was 2 s / 10 cm
+        - delta: 25
     moving_distance:
       id: m_dist
       name: "Moving distance"
       on_raw_value:
         - lambda: 'id(raw_mdist) = x;'
       filters:
-        - throttle_average: 2s
-        - delta: 10
+        - throttle_average: 10s    # v2.10: was 2 s / 10 cm
+        - delta: 25
     still_distance:
       id: s_dist
       name: "Still distance"
       on_raw_value:
         - lambda: 'id(raw_sdist) = x;'
       filters:
-        - throttle_average: 2s
-        - delta: 10
+        - throttle_average: 10s    # v2.10: was 2 s / 10 cm
+        - delta: 25
     moving_energy:
       id: m_en
       name: "Moving energy"
       on_raw_value:
         - lambda: 'id(raw_men) = x;'
       filters:
-        - throttle_average: 5s
-        - delta: 5
+        - throttle_average: 10s    # v2.10: was 5 s / 5
+        - delta: 10
     still_energy:
       id: s_en
       name: "Still energy"
       on_raw_value:
         - lambda: 'id(raw_sen) = x;'
       filters:
-        - throttle_average: 5s
-        - delta: 5
+        - throttle_average: 10s    # v2.10: was 5 s / 5
+        - delta: 10
     light:
       name: "Light level"
       icon: mdi:brightness-5
@@ -387,83 +387,101 @@ sensor:
       move_energy:
         id: gme0
         name: "Gate 0 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse0
         name: "Gate 0 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g1:
       move_energy:
         id: gme1
         name: "Gate 1 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse1
         name: "Gate 1 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g2:
       move_energy:
         id: gme2
         name: "Gate 2 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse2
         name: "Gate 2 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g3:
       move_energy:
         id: gme3
         name: "Gate 3 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse3
         name: "Gate 3 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g4:
       move_energy:
         id: gme4
         name: "Gate 4 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse4
         name: "Gate 4 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g5:
       move_energy:
         id: gme5
         name: "Gate 5 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse5
         name: "Gate 5 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g6:
       move_energy:
         id: gme6
         name: "Gate 6 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse6
         name: "Gate 6 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g7:
       move_energy:
         id: gme7
         name: "Gate 7 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse7
         name: "Gate 7 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
     g8:
       move_energy:
         id: gme8
         name: "Gate 8 move energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
       still_energy:
         id: gse8
         name: "Gate 8 still energy"
-        filters: [throttle_average: 10s, delta: 5]   # v2.9: was 2 s / 2 (20k HA rows/day)
+        internal: true      # v2.10: human filter + web page only; nothing in HA read them
+        filters: [throttle_average: 10s, delta: 5]
 
   - platform: template
     id: radar_bps
@@ -820,6 +838,7 @@ light:
   - platform: esp32_rmt_led_strip
     id: led
     name: "LED"
+    internal: true              # v2.10: it follows presence (script led_update); every colour change was a recorder row
     chipset: WS2812
     pin: GPIO38
     num_leds: 1

@@ -178,6 +178,7 @@ with the kitchen sensor and logs odor events; the yaml only measures.
 - The heater warms the chip about 10 C, so temperature needs the "T-Offset" number and the
   rescaled humidity is approximate.
 - AQI texts for each channel and an AQI LED on the board's WS2812, like the NU-AQI units.
+- Absolute humidity inside the cabinet as a number, sent on 0.02 g/m³ moves.
 
 ---
 
@@ -216,6 +217,8 @@ a couch.
 
 - Per-gate sensitivity, two distance zones and a `Moving target` tuned separately from `Occupied`.
 - Tuning page on port 8080 ([`radar_web.h`](radar_web.h)) with live gate energies and a room view.
+- The presence LED and the per-gate energies stay on the unit and are not sent to Home Assistant; the
+  distances and energies go out every 10 s on larger steps.
   The page opens locked, so a stray tap or scroll on a phone can't drag a threshold; unlock it to
   edit, and it locks again two minutes after the last change.
 - `Person present` comes from [`common/human-filter.yaml`](common/human-filter.yaml) and
