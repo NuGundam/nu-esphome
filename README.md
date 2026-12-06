@@ -88,7 +88,7 @@ all the logic, and each device file is a few lines of names and keys.
 - Temperature is corrected for the heat the board itself gives off, and the correction follows
   how hot the chip is running.
 - Feels-like temperature, absolute humidity, and a CO2 recalibration button.
-- Short-window averages and deltas (CO2 Delta, CO2 Short, AH Short, AH Delta, VOC/NOx Delta and Short)
+- Short-window averages and deltas (CO2 Delta, CO2 Short, AH Short, AH Delta, VOC/NOx Delta and Short, VOC Stats)
   are computed on the device from every 10 s reading ([`nuaqi_stats.h`](nuaqi_stats.h)), using the same rules as Home
   Assistant's `statistics` sensor, so Home Assistant no longer has to.
 - A "Quiet Publishing" switch sends a reading only when it has moved by a small step (0.05 °C,
@@ -107,7 +107,7 @@ in one sensor.
 - The PM score is the real EPA NowCast: a 12-hour weighted average of PM2.5 and PM10 on the
   May 2024 breakpoints.
 - Humidity is recalculated after the temperature correction, so absolute humidity stays right.
-- CO2, VOC, NOx and PM AQI deltas (30-minute window) and 3-minute shorts are computed on the device
+- CO2, VOC, NOx and PM AQI deltas (30-minute window), VOC Stats (the VOC mean) and 3-minute shorts are computed on the device
   with Home Assistant's `statistics` rules, with a "Quiet Publishing" switch for them.
 - Runs its own web dashboard on port 8080 ([`custom_web.h`](custom_web.h)) instead of the ESPHome
   `web_server`: every entity of the unit on one dark page that also fits a phone.

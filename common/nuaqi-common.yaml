@@ -1,5 +1,5 @@
 # =======================================================
-# NUAQI-COMMON  v2.11 — shared package for NU-AQI-1/2/4/5/6
+# NUAQI-COMMON  v2.12 — shared package for NU-AQI-1/2/4/5/6
 # (SHT40 + SGP41 + SCD40 units; NU-AQI-3 SEN66 unit is standalone)
 #
 # Each device's yaml sets substitutions and includes this file:
@@ -38,6 +38,8 @@
 #   10 changes / 30 min, one decimal) and "VOC Short" / "NOx Short" (mean of the last 4 changes /
 #   3 min), from the values HA receives (VOC Index / NOx Index), replacing HA's nu_aqi_N_voc/nox_1h_stats,
 #   *_index_short and the VOC/NOx delta templates. Quiet bands 1 index point.
+# v2.12 (2026-12-06): "VOC Stats" = that 30-min VOC mean itself (HA nu_aqi_N_voc_1h_stats, the AQ jump
+#   log baseline: VOC Fast - VOC Stats). Quiet band 1.
 # =======================================================
 substitutions:
   sht_bus: multiplex0channel0   # v2.9 defaults = the multiplexer channels
@@ -696,6 +698,13 @@ sensor:
     accuracy_decimals: 1
     update_interval: never
   - platform: template
+    name: "VOC Stats"
+    id: win_voc_stats
+    icon: "mdi:flask-outline"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
     name: "VOC Short"
     id: win_voc_short
     icon: "mdi:flask-outline"
@@ -954,7 +963,9 @@ script:
           static NuStatWin voc_long(10, 1800), nox_long(10, 1800), voc_short(4, 180), nox_short(4, 180);
           const float v_voc = id(sgp41_voc).has_state() ? id(sgp41_voc).state : NAN;
           const float v_nox = id(sgp41_nox).has_state() ? id(sgp41_nox).state : NAN;
-          pub(id(win_voc_delta), nu_delta(v_voc, voc_long.feed(v_voc, now), 10.0f), 1.0f);
+          const float voc_m = voc_long.feed(v_voc, now);
+          pub(id(win_voc_stats), voc_m, 1.0f);                    // v2.12
+          pub(id(win_voc_delta), nu_delta(v_voc, voc_m, 10.0f), 1.0f);
           pub(id(win_nox_delta), nu_delta(v_nox, nox_long.feed(v_nox, now), 10.0f), 1.0f);
           pub(id(win_voc_short), voc_short.feed(v_voc, now), 1.0f);
           pub(id(win_nox_short), nox_short.feed(v_nox, now), 1.0f);

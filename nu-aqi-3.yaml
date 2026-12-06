@@ -1,5 +1,7 @@
 # =======================================================
-# NU-AQI-3  v5.9
+# NU-AQI-3  v5.10
+# Changes from v5.9:
+#   - "VOC Stats" = the 30-min VOC mean itself (HA nu_aqi_3_voc_1h_stats, the AQ jump log baseline).
 # Changes from v5.8:
 #   - HA's statistics windows on the device (nuaqi_stats.h, HA rules): "CO2/VOC/NOx/PM AQI Delta"
 #     (value - mean of the last 10 changes / 30 min) and "CO2/VOC/NOx/PM AQI Short" (mean of the last
@@ -75,7 +77,7 @@ esphome:
   friendly_name: NU-AQI-3
   project:
     name: "my.nu-aqi-3"
-    version: "5.9"
+    version: "5.10"
   includes:
     - custom_web.h          # embedded dashboard → http://<device-ip>:8080/
     - nuaqi_helpers.h       # WiFi TX power readback helper
@@ -398,6 +400,13 @@ sensor:
     icon: "mdi:molecule-co2"
     unit_of_measurement: "ppm"
     device_class: carbon_dioxide
+    state_class: "measurement"
+    accuracy_decimals: 2
+    update_interval: never
+  - platform: template
+    name: "VOC Stats"
+    id: win_voc_stats
+    icon: "mdi:flask-outline"
     state_class: "measurement"
     accuracy_decimals: 2
     update_interval: never
@@ -1017,7 +1026,9 @@ script:
           auto st = [](sensor::Sensor *x) { return x->has_state() ? x->state : NAN; };
           const float v_co2 = st(id(sen66_co2)), v_voc = st(id(sen66_voc)), v_nox = st(id(sen66_nox)), v_aqi = st(id(avg_pm_aqi));
           nu_pub(id(win_co2_delta), nu_delta(v_co2, co2_l.feed(v_co2, now), 10.0f), 1.0f, q);
-          nu_pub(id(win_voc_delta), nu_delta(v_voc, voc_l.feed(v_voc, now), 10.0f), 1.0f, q);
+          const float voc_m = voc_l.feed(v_voc, now);
+          nu_pub(id(win_voc_stats), voc_m, 1.0f, q);                 // v5.10
+          nu_pub(id(win_voc_delta), nu_delta(v_voc, voc_m, 10.0f), 1.0f, q);
           nu_pub(id(win_nox_delta), nu_delta(v_nox, nox_l.feed(v_nox, now), 10.0f), 1.0f, q);
           nu_pub(id(win_aqi_delta), nu_delta(v_aqi, aqi_l.feed(v_aqi, now), 10.0f), 1.0f, q);
           nu_pub(id(win_co2_short), co2_s.feed(v_co2, now), 2.0f, q);
