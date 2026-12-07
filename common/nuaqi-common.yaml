@@ -1,5 +1,8 @@
 # =======================================================
-# NUAQI-COMMON  v2.13 — shared package for NU-AQI-1/2/4/5/6
+# NUAQI-COMMON  v2.14 — shared package for NU-AQI-1/2/4/5/6
+# v2.14 (2026-12-06): the chip-heat temperature correction follows the chip with a 20-min lag, like the
+#   sensor does. Measured on NU-AQI-6: radio sleep -> awake heats the chip in ~3 min, the SHT40 needs
+#   20-25 min, and the unlagged correction read ~6 F low meanwhile.
 # v2.13 (2026-12-06): the adaptive TX loop, its switch and setpoint moved to common/wifi-power.yaml
 #   (each device yaml includes it): radio sleep on a healthy link, awake + full power on trouble.
 # (SHT40 + SGP41 + SCD40 units; NU-AQI-3 SEN66 unit is standalone)
@@ -839,7 +842,7 @@ text_sensor:
 # -------------------------------------------------------
 interval:
   # Dynamic temperature-correction recalculation.
-  # correction = coeff * max(0, ESP_internal°C − raw_SHT40°C)
+  # correction = coeff * lagged max(0, ESP_internal°C − raw_SHT40°C)
   # get_raw_state() reads the UNCOMPENSATED value, avoiding feedback loops.
   - interval: 30s
     then:
@@ -853,7 +856,11 @@ interval:
           }
           float d = esp_c - t_raw;
           if (d < 0.0f) d = 0.0f;
-          id(temp_offset_dynamic) = coeff * d;
+          // v2.14: the sensor warms/cools ~20 min behind the chip, so the correction lags the same way
+          // (first value after boot is taken as is: a reboot leaves chip and sensor as warm as they were).
+          static float d_s = NAN;
+          if (isnan(d_s)) d_s = d; else d_s += (d - d_s) * (30.0f / 1200.0f);
+          id(temp_offset_dynamic) = coeff * d_s;
   - interval: 10s
     then:
       - script.execute: win_update

@@ -1,5 +1,7 @@
 # =======================================================
-# NU-AQI-3  v5.11
+# NU-AQI-3  v5.12
+# v5.12 (2026-12-06): the chip-heat temperature offset follows the chip with a 20-min lag, like the sensor
+#   does (measured on NU-AQI-6: a radio mode change heats the chip in ~3 min, the sensor needs 20-25).
 # v5.11 (2026-12-06): the adaptive TX loop, its switch and setpoint moved to common/wifi-power.yaml:
 #   radio sleep on a healthy link, awake + full power on trouble.
 # Changes from v5.9:
@@ -80,7 +82,7 @@ esphome:
   friendly_name: NU-AQI-3
   project:
     name: "my.nu-aqi-3"
-    version: "5.10"
+    version: "5.12"
   includes:
     - custom_web.h          # embedded dashboard → http://<device-ip>:8080/
     - nuaqi_helpers.h       # WiFi TX power readback helper
@@ -885,7 +887,11 @@ interval:
           }
           float d = esp_c - t_raw;
           if (d < 0.0f) d = 0.0f;
-          id(temp_offset_current) = base + coeff * d;
+          // v5.12: the sensor warms/cools ~20 min behind the chip, so the offset lags the same way
+          // (first value after boot is taken as is: a reboot leaves chip and sensor as warm as they were).
+          static float d_s = NAN;
+          if (isnan(d_s)) d_s = d; else d_s += (d - d_s) * (30.0f / 1200.0f);
+          id(temp_offset_current) = base + coeff * d_s;
   # EPA NowCast accumulator: builds 12 hourly PM averages and computes the
   # NowCast weighted concentration for PM2.5 and PM10 every minute.
   # Hour 0 = the running average of the current (partial) hour, so readings

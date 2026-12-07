@@ -86,7 +86,7 @@ all the logic, and each device file is a few lines of names and keys.
 - A single combined air quality level drives a colour LED, so you can see the room at a glance.
 - The LED dims at night, based on sunset and sunrise.
 - Temperature is corrected for the heat the board itself gives off, and the correction follows
-  how hot the chip is running.
+  how hot the chip is running, with a 20-minute lag because the sensor warms more slowly than the chip.
 - Feels-like temperature, absolute humidity, and a CO2 recalibration button.
 - Short-window averages and deltas (CO2 Delta, CO2 Short, AH Short, AH Delta, VOC/NOx Delta and Short, VOC Stats)
   are computed on the device from every 10 s reading ([`nuaqi_stats.h`](nuaqi_stats.h)), using the same rules as Home
