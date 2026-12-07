@@ -1,5 +1,7 @@
 # =======================================================
-# NUAQI-COMMON  v2.14 — shared package for NU-AQI-1/2/4/5/6
+# NUAQI-COMMON  v2.15 — shared package for NU-AQI-1/2/4/5/6
+# v2.15 (2026-12-06): temperature and humidity are not sent until the first chip-heat correction exists
+#   (every reboot sent one uncorrected reading: NU-AQI-6 showed 88.8 F for 9 s).
 # v2.14 (2026-12-06): the chip-heat temperature correction follows the chip with a 20-min lag, like the
 #   sensor does. Measured on NU-AQI-6: radio sleep -> awake heats the chip in ~3 min, the SHT40 needs
 #   20-25 min, and the unlagged correction read ~6 F low meanwhile.
@@ -142,6 +144,12 @@ globals:
     type: float
     restore_value: no
     initial_value: '0.0'
+  # False until the first chip-heat correction is computed: temperature and humidity hold back until then
+  # (a reboot used to send one uncorrected reading, e.g. 88.8 F for 9 s).
+  - id: temp_offset_ready
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   # Current dynamic temperature correction in °C, recomputed every 30s
   - id: temp_offset_dynamic
     type: float
@@ -516,6 +524,7 @@ sensor:
         # corrected = smoothed + manual T-Offset − dynamic ESP-heat term.
         # temp_offset_dynamic is recomputed every 30s (see interval).
         - lambda: |-
+            if (!id(temp_offset_ready)) return {};          // v2.15
             return x + id(sht40_temperature).state - id(temp_offset_dynamic);
     humidity:
       id: sht40_humidity_raw           # v2.7 internal; sent to HA by the "Humidity" copy below
@@ -528,6 +537,7 @@ sensor:
         # Manual H-Offset, then Magnus rescale: RH measured at the (heated)
         # sensor temperature is too LOW for the true cooler air.
         - lambda: |-
+            if (!id(temp_offset_ready)) return {};          // v2.15
             float rh  = x + id(sht40_humidity).state;
             float dyn = id(temp_offset_dynamic);
             float t_meas = id(sht40_temperature_raw).get_raw_state();
@@ -852,6 +862,9 @@ interval:
           float coeff = id(temp_offset_coeff).state;
           if (isnan(esp_c) || isnan(t_raw) || isnan(coeff)) {
             id(temp_offset_dynamic) = 0.0f;
+            // v2.15: after 2 min without inputs, send uncorrected readings rather than none
+            static int miss = 0;
+            if (++miss >= 4) id(temp_offset_ready) = true;
             return;
           }
           float d = esp_c - t_raw;
@@ -861,6 +874,7 @@ interval:
           static float d_s = NAN;
           if (isnan(d_s)) d_s = d; else d_s += (d - d_s) * (30.0f / 1200.0f);
           id(temp_offset_dynamic) = coeff * d_s;
+          id(temp_offset_ready) = true;
   - interval: 10s
     then:
       - script.execute: win_update

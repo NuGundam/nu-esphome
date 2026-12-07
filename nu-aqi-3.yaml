@@ -1,5 +1,7 @@
 # =======================================================
-# NU-AQI-3  v5.12
+# NU-AQI-3  v5.13
+# v5.13 (2026-12-06): temperature and humidity are not sent until the first chip-heat offset exists
+#   (every reboot sent one uncorrected reading).
 # v5.12 (2026-12-06): the chip-heat temperature offset follows the chip with a 20-min lag, like the sensor
 #   does (measured on NU-AQI-6: a radio mode change heats the chip in ~3 min, the sensor needs 20-25).
 # v5.11 (2026-12-06): the adaptive TX loop, its switch and setpoint moved to common/wifi-power.yaml:
@@ -82,7 +84,7 @@ esphome:
   friendly_name: NU-AQI-3
   project:
     name: "my.nu-aqi-3"
-    version: "5.12"
+    version: "5.13"
   includes:
     - custom_web.h          # embedded dashboard → http://<device-ip>:8080/
     - nuaqi_helpers.h       # WiFi TX power readback helper
@@ -198,6 +200,12 @@ globals:
     type: float
     restore_value: no
     initial_value: '1.0'
+  # False until the first chip-heat correction is computed: temperature and humidity hold back until then
+  # (a reboot used to send one uncorrected reading, e.g. 88.8 F for 9 s).
+  - id: temp_offset_ready
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   # Current temperature offset in °C, recomputed every 30s from ESP heat
   - id: temp_offset_current
     type: float
@@ -477,7 +485,9 @@ sensor:
         # recomputed every 30s from the ESP↔sensor temperature delta.
         # NOTE: id(sen66_temp).get_raw_state() elsewhere in this file reads the
         # UNCOMPENSATED value (pre-filter), avoiding feedback loops.
-        - lambda: return x - id(temp_offset_current);
+        - lambda: |-
+            if (!id(temp_offset_ready)) return {};          // v5.13
+            return x - id(temp_offset_current);
         - delta: 0.1
     humidity:
       name: "Humidity"
@@ -488,6 +498,7 @@ sensor:
         # true cooler air. Rescale by saturation-pressure ratio (Magnus) so
         # RH corresponds to the compensated temperature.
         - lambda: |-
+            if (!id(temp_offset_ready)) return {};          // v5.13
             float off = id(temp_offset_current);
             float t_meas = id(sen66_temp).get_raw_state();
             if (isnan(t_meas) || off == 0.0f) return x;
@@ -883,6 +894,9 @@ interval:
           float coeff  = id(temp_offset_coeff).state;
           if (isnan(esp_c) || isnan(t_raw)) {
             id(temp_offset_current) = isnan(base) ? 0.0f : base;
+            // v5.13: after 2 min without inputs, send readings with the base offset rather than none
+            static int miss = 0;
+            if (++miss >= 4) id(temp_offset_ready) = true;
             return;
           }
           float d = esp_c - t_raw;
@@ -892,6 +906,7 @@ interval:
           static float d_s = NAN;
           if (isnan(d_s)) d_s = d; else d_s += (d - d_s) * (30.0f / 1200.0f);
           id(temp_offset_current) = base + coeff * d_s;
+          id(temp_offset_ready) = true;
   # EPA NowCast accumulator: builds 12 hourly PM averages and computes the
   # NowCast weighted concentration for PM2.5 and PM10 every minute.
   # Hour 0 = the running average of the current (partial) hour, so readings
