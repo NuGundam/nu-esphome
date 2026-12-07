@@ -1,5 +1,8 @@
 # =======================================================
-# AIRGRADIENT-ONE-COMMON v0.15 - shared package for AirGradient ONE (I-9PSL) units
+# AIRGRADIENT-ONE-COMMON v0.16 - shared package for AirGradient ONE (I-9PSL) units
+# v0.16 (2026-12-06): as on the NU-AQI units (nuaqi-common v2.14/v2.15): the chip-heat temperature offset
+#   follows the chip with a 20-min lag like the sensor does, and temperature and humidity are not sent
+#   until the first offset exists (a reboot sent one uncorrected reading).
 # v0.15 (2026-12-06): the adaptive TX loop, its switch and setpoint moved to common/wifi-power.yaml
 #   (each device yaml includes it): radio sleep on a healthy link, awake + full power on trouble.
 # ESP32-C3-MINI + SenseAir S8 (CO2) + PMS5003 (PM) + SHT40 (T/RH) + SGP41 (VOC/NOx)
@@ -203,6 +206,10 @@ globals:
     type: float
     restore_value: no
     initial_value: '1.0'
+  - id: temp_offset_ready    # v0.16: false until the first chip-heat offset is computed
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   - id: temp_offset_current
     type: float
     restore_value: no
@@ -581,7 +588,9 @@ sensor:
       id: temp
       filters:
         # get_raw_state() elsewhere reads the uncompensated value, so no feedback loop
-        - lambda: return x - id(temp_offset_current);
+        - lambda: |-
+            if (!id(temp_offset_ready)) return {};          // v0.16
+            return x - id(temp_offset_current);
       on_value:
         then:
           - script.execute: ag_win_update      # v0.12
@@ -591,6 +600,7 @@ sensor:
       filters:
         # RH re-scaled (Magnus) to the compensated temperature; x when the offset is 0
         - lambda: |-
+            if (!id(temp_offset_ready)) return {};          // v0.16
             float off = id(temp_offset_current);
             float t_meas = id(temp).get_raw_state();
             if (isnan(t_meas) || off == 0.0f) return x;
@@ -1195,11 +1205,19 @@ interval:
           float coeff  = id(temp_offset_coeff).state;
           if (isnan(esp_c) || isnan(t_raw)) {
             id(temp_offset_current) = isnan(base) ? 0.0f : base;
+            // v0.16: after 3 min without inputs, send readings with the base offset rather than none
+            static int miss = 0;
+            if (++miss >= 6) id(temp_offset_ready) = true;
             return;
           }
           float d = esp_c - t_raw;
           if (d < 0.0f) d = 0.0f;
-          id(temp_offset_current) = base + coeff * d;
+          // v0.16: the sensor warms/cools ~20 min behind the chip, so the offset lags the same way
+          // (first value after boot is taken as is: a reboot leaves chip and sensor as warm as they were).
+          static float d_s = NAN;
+          if (isnan(d_s)) d_s = d; else d_s += (d - d_s) * (30.0f / 1200.0f);
+          id(temp_offset_current) = base + coeff * d_s;
+          id(temp_offset_ready) = true;
 
   # EPA NowCast: 12 hourly averages, recomputed each minute. PM2.5 here is the corrected value.
   - interval: 60s
