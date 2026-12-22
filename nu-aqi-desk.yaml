@@ -1,0 +1,2503 @@
+# =======================================================
+# Nu-AQI Desk  v0.3 (2026-12-14)
+# v0.3: own browser page at http://<ip>/ (nu_web.h, web/index.html): ring, tiles, 24 h graphs, settings.
+# v0.2: reason line moved below the ring; Wi-Fi page explains Wi-Fi-only use (clock + browser view,
+#   no HA), its QR code opens the browser view once connected; the RTC is read at boot only if it
+#   kept the time (VL flag clear), else the clock waits for internet time.
+# Stand-alone SEN66 air-quality display for a desk or nightstand, made as a gift:
+#   Elecrow CrowPanel Advance 5.0" (ESP32-S3-WROOM-1-N16R8, 800 x 480 RGB IPS, GT911 touch),
+#   used upright (480 x 800), USB-C at the bottom, + Sensirion SEN66 in its own air pod.
+#
+# Works with no network at all. Wi-Fi is optional and set up by the owner:
+#   no Wi-Fi saved -> the unit opens hotspot "${setup_ssid}" (QR code on the Wi-Fi page);
+#   a phone joins it and picks the home network on the page that opens.
+# Home Assistant later: HA finds it on the network ("discovered"), Add, done. The API
+#   encryption key is set by HA at that moment (encryption without a key in this file).
+# Level rules, NowCast PM AQI and the VOC tuning are the NU-AQI-3 ones (v5.13), in nu_desk.h.
+#
+# Pages: splash (Nu-AQI, warming up) -> main (ring + 6 tiles) -> tap a tile = detail with
+#   the 24 h graph; gear = settings (brightness, night screen, units, Wi-Fi).
+# NOT VERIFIED on hardware yet (board not delivered): pins, panel timings, backlight,
+#   which edge the USB-C is on (decides screen_rotation). See README.
+# =======================================================
+substitutions:
+  device_name: nu-aqi-desk
+  friendly_name: Nu-AQI Desk
+  version: "0.8.0"
+  setup_ssid: "Nu-AQI-Setup"
+  setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
+  timezone: "America/Los_Angeles"
+  screen_rotation: "90"            # 90 or 270: whichever puts the USB-C at the bottom
+  # ---- board pins (CrowPanel Advance 5.0) ----
+  i2c_sda: "15"
+  i2c_scl: "16"
+  bl_scheme: "v12"                 # backlight byte scale: v12 (V1.2 / V1.3 boards) or v11
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+  project:
+    name: "nu.aqi-desk"
+    version: "${version}"
+  includes:
+    - nu_desk.h
+    - nu_web_page.h
+    - nu_web.h
+    - nu_weather.h
+  on_boot:
+    - priority: 900                # after the I2C bus, before the panel and touch
+      then:
+        - lambda: |-
+            id(boot_ms) = millis();
+            uint8_t on = std::string("${bl_scheme}") == "v11" ? 0x10 : 0;   // wake the panel power
+            id(bus_a).write(0x30, &on, 1);
+    - priority: 200                # RTC -> system clock, unless the chip lost power (no coin cell)
+      then:
+        - lambda: |-
+            uint8_t reg = 0x02, sec = 0x80;
+            bool ok = id(bus_a).write_readv(0x51, &reg, 1, &sec, 1) == i2c::ERROR_OK;
+            id(rtc_kept_time) = ok && !(sec & 0x80);       // bit 7 = VL: time not guaranteed
+            ESP_LOGI("clock", "RTC %s", !ok ? "not answering" : id(rtc_kept_time) ? "kept the time" : "lost the time (no coin cell?)");
+        - if:
+            condition:
+              lambda: 'return id(rtc_kept_time);'
+            then:
+              - bm8563.read_time:
+                  id: rtc_time
+    - priority: -100
+      then:
+        - script.execute: apply_brightness
+        - lambda: |-
+            nuweb::begin();
+            nuwx::setup();
+            { std::lock_guard<std::mutex> l(nuweb::sh().mu); nuweb::sh().scale = nudesk::scale_json(); }
+            { // GET /shot reads the panel's frame buffer (to check the screens without a camera)
+              struct Peek : esphome::mipi_rgb::MipiRgb { using MipiRgb::handle_; };
+              esp_lcd_panel_handle_t ph = static_cast<esphome::mipi_rgb::MipiRgb *>(id(panel))->*(&Peek::handle_);
+              void *fb = nullptr;
+              if (ph != nullptr && esp_lcd_rgb_panel_get_frame_buffer(ph, 1, &fb) == ESP_OK && fb != nullptr) {
+                nuweb::sh().fb = (const uint8_t *) fb; nuweb::sh().fb_len = 800 * 480 * 2; }
+              ESP_LOGI("shot", "frame buffer %s", fb ? "found" : "not found"); }
+            { // is the saved network where "Forget Wi-Fi" looks for it?
+              nvs_handle_t h; nvs_type_t ty; esp_err_t e = nvs_open("esphome", NVS_READONLY, &h);
+              if (e == ESP_OK) { e = nvs_find_key(h, "88491487", &ty); nvs_close(h); }
+              ESP_LOGI("reset", "saved Wi-Fi: %s", e == ESP_OK ? "found" : esp_err_to_name(e)); }
+        - delay: 2s                # v0.3.2: Wi-Fi starts after the screen and sensor are up
+        - lambda: |-
+            ESP_LOGI("mem", "before Wi-Fi: internal free %u (largest %u), DMA free %u, PSRAM free %u",
+                     (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                     (unsigned) heap_caps_get_free_size(MALLOC_CAP_DMA),
+                     (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        - wifi.enable:
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  cpu_frequency: 240MHz            # the RGB panel needs it; the SEN66 sits in its own pod
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # v0.3.3: internal RAM was down to 30 KB and Wi-Fi could not start (ESP_ERR_NO_MEM; in v0.3.1 the
+      # hotspot crashed). The screen's two bounce buffers live there (2 x 16 KB). So: normal 32 KB data
+      # cache (64 KB came out of internal RAM), Wi-Fi/lwIP buffers and small allocations in PSRAM.
+      CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: y
+      CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "512"     # v0.6.1 (was 4096): the screen's many small objects go to PSRAM too
+      CONFIG_HTTPD_MAX_REQ_HDR_LEN: "4096"   # v0.3.4: 1024 refused browsers with long headers (error 431)
+      # v0.5.0: Wi-Fi took 38 KB of internal RAM and a weather request left 5 KB. This page needs no speed:
+      # Wi-Fi code runs from flash/PSRAM instead of internal RAM, and 6 instead of 10 fixed receive buffers.
+      CONFIG_ESP_WIFI_IRAM_OPT: n
+      CONFIG_ESP_WIFI_RX_IRAM_OPT: n
+      CONFIG_ESP_PHY_IRAM_OPT: n
+      CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM: "6"
+      CONFIG_MBEDTLS_HARDWARE_AES: n          # v0.4.1: the AES hardware needs internal DMA RAM (a fetch failed, 5 KB left)
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y    # v0.4.0: secure connections (weather) use PSRAM, not internal RAM
+      CONFIG_COMPILER_OPTIMIZATION_PERF: y    # v0.7.4 trial: -O2
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: y
+      CONFIG_SPIRAM_RODATA: y
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: UART0            # v0.3.1: the USB-C goes through the CH340 on UART0 (logs + improv_serial)
+  level: INFO
+
+api:
+  encryption: {}                   # no key: Home Assistant sets one when it adopts the unit
+  reboot_timeout: 0s               # stand-alone: never reboot for "no Home Assistant connected"
+
+ota:
+  - platform: esphome
+
+wifi:
+  enable_on_boot: false          # v0.3.2: started late in on_boot (the hotspot crashed when it started during setup)
+  reboot_timeout: 0s               # router down: keep running on the RTC, retry quietly
+  # no networks here on purpose: the owner adds theirs through the hotspot
+  output_power: 15dB
+  power_save_mode: light
+  ap:
+    ssid: "${setup_ssid}"
+    password: "${setup_password}"
+    ap_timeout: 30s
+  on_connect:
+    - script.execute: ui_wifi
+  on_disconnect:
+    - script.execute: ui_wifi
+
+captive_portal:
+
+http_request:                      # v0.4.0: only brings in the HTTPS client + certificates for nu_weather.h
+  verify_ssl: true
+
+improv_serial:                     # Wi-Fi setup over USB from web.esphome.io too
+
+# Browser page: our own (nu_web.h + web/index.html) at http://<ip>/ instead of ESPHome's
+# entity list. captive_portal brings in the web server base it runs on.
+
+i2c:
+  - id: bus_a
+    sda: ${i2c_sda}
+    scl: ${i2c_scl}
+    frequency: 100kHz
+    scan: true
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+    on_time_sync:
+      - bm8563.write_time:          # also clears the chip's "lost time" flag
+          id: rtc_time
+      - lambda: id(rtc_kept_time) = true;
+      - script.execute: ui_wifi
+  - platform: bm8563
+    id: rtc_time
+    i2c_id: bus_a
+    timezone: ${timezone}
+    update_interval: never
+
+globals:
+  - id: boot_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: level
+    type: int
+    initial_value: '-1'
+  - id: shown_metric          # metric on the detail page
+    type: int
+    initial_value: '0'
+  - id: splash_done
+    type: bool
+    initial_value: 'false'
+  - id: temp_offset_ready
+    type: bool
+    initial_value: 'false'
+  - id: temp_offset_current
+    type: float
+    initial_value: '0.0'
+  - id: screen_dark
+    type: bool
+    initial_value: 'false'
+  - id: saver_show            # screensaver content: 1 clock + 2 weather + 4 air quality
+    type: int
+    restore_value: yes
+    initial_value: '7'
+  - id: saver_new
+    type: bool
+    initial_value: 'false'
+  - id: ask_reset             # 1 = forget Wi-Fi, 2 = factory reset (confirm page / browser page)
+    type: int
+    initial_value: '0'
+  - id: rtc_kept_time         # the RTC held the time over the power-off (coin cell fitted)
+    type: bool
+    initial_value: 'false'
+
+# -------------------------------------------------------
+# SETTINGS (also on the device's settings page and the web page)
+# -------------------------------------------------------
+select:
+  - platform: template
+    name: "Temperature Units"
+    id: units_sel
+    icon: "mdi:thermometer"
+    entity_category: config
+    options: ["Fahrenheit", "Celsius"]
+    initial_option: "Fahrenheit"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: ui_update
+  - platform: template
+    name: "Night Screen"
+    id: night_mode
+    icon: "mdi:weather-night"
+    entity_category: config
+    options: ["Dim", "Off (tap to wake)", "Same as day"]
+    initial_option: "Dim"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: apply_brightness
+  - platform: template
+    name: "Night Hours"
+    id: night_hours
+    icon: "mdi:clock-outline"
+    entity_category: config
+    options: ["21:00-07:00", "22:00-07:00", "23:00-07:00", "22:00-06:00", "23:00-08:00"]
+    initial_option: "22:00-07:00"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: apply_brightness
+
+  - platform: template
+    name: "Theme"
+    id: theme_sel
+    icon: "mdi:theme-light-dark"
+    entity_category: config
+    options: ["Auto (dark at night)", "Light", "Dark"]
+    initial_option: "Auto (dark at night)"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: ui_update
+
+  - platform: template
+    name: "Clock"
+    id: clock_sel
+    icon: "mdi:clock-outline"
+    entity_category: config
+    options: ["12-hour", "24-hour"]
+    initial_option: "12-hour"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: ui_settings
+      - script.execute: ui_update
+  - platform: template
+    name: "Screensaver"
+    id: saver_sel
+    icon: "mdi:monitor-shimmer"
+    entity_category: config
+    options: ["Off", "After 1 minute", "After 5 minutes", "After 15 minutes", "After 30 minutes"]
+    initial_option: "After 5 minutes"
+    optimistic: true
+    restore_value: true
+
+number:
+  - platform: template
+    name: "Day Brightness"
+    id: day_bright
+    icon: "mdi:brightness-6"
+    entity_category: config
+    min_value: 10
+    max_value: 100
+    step: 5
+    initial_value: 80
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: apply_brightness
+  - platform: template
+    name: "Night Brightness"
+    id: night_bright
+    icon: "mdi:brightness-4"
+    entity_category: config
+    min_value: 1
+    max_value: 50
+    step: 1
+    initial_value: 8
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: apply_brightness
+  - platform: template
+    name: "Temp Offset"
+    id: temp_offset_base
+    icon: "mdi:thermometer-minus"
+    entity_category: config
+    min_value: -5
+    max_value: 10
+    step: 0.1
+    initial_value: 0.0
+    unit_of_measurement: "°C"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    name: "Temp Offset Heat Coefficient"
+    id: temp_offset_coeff
+    icon: "mdi:chip"
+    entity_category: config
+    min_value: 0
+    max_value: 0.5
+    step: 0.01
+    initial_value: 0.0             # the pod is walled off from the board; fit after a warm-up test
+    optimistic: true
+    restore_value: true
+  # v0.7.0 expert corrections, added to the reading
+  - platform: template
+    name: "Humidity Correction"
+    id: hum_off
+    icon: "mdi:tune"
+    entity_category: config
+    min_value: -20
+    max_value: 20
+    step: 0.5
+    initial_value: 0
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    name: "CO2 Correction"
+    id: co2_off
+    icon: "mdi:tune"
+    entity_category: config
+    min_value: -300
+    max_value: 300
+    step: 5
+    initial_value: 0
+    unit_of_measurement: "ppm"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    name: "VOC Correction"
+    id: voc_off
+    icon: "mdi:tune"
+    entity_category: config
+    min_value: -100
+    max_value: 100
+    step: 1
+    initial_value: 0
+    unit_of_measurement: ""
+    optimistic: true
+    restore_value: true
+  - platform: template
+    name: "NOx Correction"
+    id: nox_off
+    icon: "mdi:tune"
+    entity_category: config
+    min_value: -50
+    max_value: 50
+    step: 1
+    initial_value: 0
+    unit_of_measurement: ""
+    optimistic: true
+    restore_value: true
+
+button:
+  - platform: restart
+    name: "Restart"
+    entity_category: diagnostic
+  - platform: factory_reset
+    name: "Factory Reset (forget Wi-Fi)"
+    id: factory_reset_btn
+    entity_category: config
+
+# -------------------------------------------------------
+# SENSORS
+# -------------------------------------------------------
+sensor:
+  - platform: sen6x
+    id: sen66
+    type: SEN66
+    address: 0x6b
+    i2c_id: bus_a
+    update_interval: 5s
+    pm_1_0:
+      name: "PM <1µm"
+      id: pm_1_0
+      filters: [delta: 1.0]
+    pm_2_5:
+      name: "PM <2.5µm"
+      id: pm_2_5
+      filters: [delta: 1.0]
+    pm_4_0:
+      name: "PM <4µm"
+      id: pm_4_0
+      filters: [delta: 1.0]
+    pm_10_0:
+      name: "PM <10µm"
+      id: pm_10_0
+      filters: [delta: 1.0]
+    temperature:
+      name: "Temperature"
+      id: sen66_temp
+      filters:
+        - lambda: |-
+            if (!id(temp_offset_ready)) return {};
+            return x - id(temp_offset_current);
+        - delta: 0.1
+    humidity:
+      name: "Humidity"
+      id: sen66_humid
+      filters:
+        - lambda: |-
+            if (!id(temp_offset_ready)) return {};
+            float off = id(temp_offset_current);
+            float t_meas = id(sen66_temp).get_raw_state();
+            if (isnan(t_meas) || off == 0.0f) return x;
+            auto ps = [](float t) { return expf(17.62f * t / (243.12f + t)); };
+            float rh = x * ps(t_meas) / ps(t_meas - off);
+            return rh > 100.0f ? 100.0f : (rh < 0.0f ? 0.0f : rh);
+        - lambda: |-
+            float o = id(hum_off).state; if (isnan(o)) o = 0;
+            float r = x + o; return r > 100.0f ? 100.0f : (r < 0.0f ? 0.0f : r);
+        - delta: 0.5
+    co2:
+      name: "CO2"
+      id: sen66_co2
+      filters:
+        - lambda: 'float o = id(co2_off).state; return x + (isnan(o) ? 0 : o);'
+        - delta: 5.0
+    voc_index:
+      name: "VOC"
+      id: sen66_voc
+      algorithm_tuning:
+        learning_time_offset_hours: 240
+        learning_time_gain_hours: 240
+      filters:
+        - lambda: 'float o = id(voc_off).state; float r = x + (isnan(o) ? 0 : o); return r < 1 ? 1 : r;'
+        - exponential_moving_average:
+            alpha: 0.05
+            send_every: 10
+        - delta: 3.0
+    nox_index:
+      name: "NOx"
+      id: sen66_nox
+      filters:
+        - lambda: 'float o = id(nox_off).state; float r = x + (isnan(o) ? 0 : o); return r < 1 ? 1 : r;'
+        - delta: 1.0
+
+  - platform: template
+    name: "PM AQI"
+    id: pm_aqi
+    icon: "mdi:air-filter"
+    unit_of_measurement: "AQI"
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      auto &n = nudesk::nowcast();
+      float c25 = isnan(n.out25) ? id(pm_2_5).get_raw_state() : n.out25;
+      float c10 = isnan(n.out10) ? id(pm_10_0).get_raw_state() : n.out10;
+      return nudesk::epa_pm_aqi(c25, c10);
+    filters: [delta: 1]
+
+  - platform: absolute_humidity
+    name: "Absolute Humidity"
+    temperature: sen66_temp
+    humidity: sen66_humid
+    unit_of_measurement: "g/m³"
+    accuracy_decimals: 2
+
+  - platform: internal_temperature
+    id: esp_temp_c
+    name: "ESP32 Temperature"
+    entity_category: diagnostic
+    update_interval: 30s
+
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    id: wifi_rssi
+    entity_category: diagnostic
+    update_interval: 60s
+
+text_sensor:
+  - platform: template
+    name: "Air Quality"
+    id: aq_text
+    icon: "mdi:air-filter"
+    update_interval: 10s
+    lambda: |-
+      int l = id(level);
+      return std::string(l < 0 ? "Warming up" : nudesk::LEVEL_NAME[l]);
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+      id: ip_text
+      entity_category: diagnostic
+      on_value:
+        - script.execute: ui_wifi
+    ssid:
+      name: "SSID"
+      id: ssid_text
+      entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    name: "Night Mode Active"
+    id: is_night
+    entity_category: diagnostic
+    lambda: |-
+      auto now = id(sntp_time).now();
+      if (!now.is_valid()) now = id(rtc_time).now();
+      if (!now.is_valid()) return false;
+      const auto &h = nudesk::NIGHT_HOURS;
+      int i = id(night_hours).active_index().value_or(1);
+      int on = h[i][0], off = h[i][1], hr = now.hour;
+      return on > off ? (hr >= on || hr < off) : (hr >= on && hr < off);
+    on_state:
+      - script.execute: apply_brightness
+      - script.execute: ui_update
+
+# -------------------------------------------------------
+# DISPLAY + TOUCH
+# -------------------------------------------------------
+# Backlight: the STC8H1K28 helper chip at I2C 0x30 runs it (hardware V1.2 / V1.3, the current ones):
+# one byte, 0 = brightest .. 244 = dimmest, 245 = off. V1.1 boards use 0x10 (on/max) .. 0x05 (off)
+# instead: set bl_scheme to "v11" (README "Backlight").
+output:
+  - platform: template
+    id: bl_out
+    type: float
+    write_action:
+      - lambda: |-
+          uint8_t b;
+          if (std::string("${bl_scheme}") == "v11") {
+            long v = 0x06 + lroundf(state * 10.0f);
+            b = state <= 0.0f ? 0x05 : (uint8_t) (v > 0x10 ? 0x10 : v);
+          } else {
+            b = state <= 0.0f ? 245 : (uint8_t) lroundf(244.0f * (1.0f - state));
+          }
+          static int last = -1;
+          if (b == last) return;
+          last = b;
+          id(bus_a).write(0x30, &b, 1);
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: "Screen"
+    output: bl_out
+    restore_mode: ALWAYS_ON
+    default_transition_length: 300ms
+    gamma_correct: 1.8
+
+display:
+  - platform: mipi_rgb
+    id: panel
+    # The Advance 5.0 has the same pins and timings (20 MHz, porches 8/4/8) as the 7.0 model
+    # built into ESPHome (Elecrow's own 5.0 yaml, 2026). Colours inverted as in that yaml.
+    model: CROWPANEL-ADVANCE-7
+    invert_colors: true
+    update_interval: never
+    auto_clear_enabled: false
+
+touchscreen:
+  - platform: gt911
+    id: touch
+    i2c_id: bus_a
+    address: 0x5D
+    display: panel
+    # no reset pin: the helper chip resets the GT911. INT is GPIO1 but not needed (polled).
+
+font:
+  - file: "gfonts://Montserrat@800"
+    id: f_logo
+    size: 96
+    glyphs: "Nu-AQI"
+  - file: "gfonts://Montserrat@700"
+    id: f_clock
+    size: 64
+    glyphs: "0123456789: APM"
+  - file: "gfonts://Montserrat@700"
+    id: f_level
+    size: 56
+    glyphs: " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-."
+  - file: "gfonts://Montserrat@700"
+    id: f_value
+    size: 36
+    glyphs: "0123456789.-"
+  - file: "gfonts://Montserrat@700"
+    id: f_huge
+    size: 120
+    glyphs: "0123456789.-"
+  - file: "gfonts://Material Symbols Outlined"     # weather icons
+    id: f_wx
+    size: 44
+    glyphs: "\U0000e81a\U0000f159\U0000f172\U0000f174\U0000e2bd\U0000e818\U0000e2cd\U0000ebdb\U0000f176"
+  - file: "gfonts://Material Symbols Outlined"
+    id: f_wxl
+    size: 116
+    glyphs: "\U0000e81a\U0000f159\U0000f172\U0000f174\U0000e2bd\U0000e818\U0000e2cd\U0000ebdb\U0000f176"
+
+lvgl:
+  id: lv
+  displays: [panel]
+  touchscreens: [touch]
+  rotation: ${screen_rotation}
+  buffer_size: 12%                # keep at 25 % or less: only then is the draw buffer in fast internal RAM (v0.7.2 tried 100 %: slower)
+  color_depth: 16
+  default_font: montserrat_20
+  theme:
+    obj:
+      bg_color: 0x0B0F17
+      text_color: 0xE6EDF3
+      border_width: 0
+  style_definitions:
+    - id: tile_style
+      bg_color: 0x141B26
+      bg_opa: COVER
+      radius: 18
+      border_width: 3
+      border_color: 0x2A3445
+      pad_all: 0
+      shadow_width: 0
+  resume_on_input: true
+  on_idle:
+    - timeout: 30s
+      then:
+        - if:
+            condition:
+              lambda: 'return id(is_night).state && id(night_mode).active_index().value_or(0) == 1 && id(splash_done);'
+            then:
+              - light.turn_off: backlight
+              - lvgl.pause:
+              - lambda: id(screen_dark) = true;
+    - timeout: 60s
+      then:
+        - if:
+            condition:
+              lambda: 'return id(splash_done) && !id(saver_page)->is_showing();'
+            then:
+              - lvgl.page.show: main_page     # detail / settings close themselves
+  on_resume:
+    - lambda: id(screen_dark) = false;
+    - script.execute: apply_brightness
+  pages:
+    # ---------------- splash ----------------
+    - id: splash_page
+      bg_color: 0x05070C
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      widgets:
+        - label:
+            id: sp_logo
+            align: CENTER
+            y: -130
+            text_font: f_logo
+            text_color: 0x3D8BFD
+            text: "Nu-AQI"
+        - label:
+            align: CENTER
+            y: -55
+            text_font: montserrat_24
+            text_color: 0x8B98A9
+            text: "Air quality monitor"
+        - spinner:
+            id: sp_spin
+            align: CENTER
+            y: 80
+            width: 120
+            height: 120
+            spin_time: 1400ms
+            arc_length: 70deg
+            arc_width: 10
+            arc_color: 0x1B2433
+            indicator:
+              arc_width: 10
+              arc_color: 0x3D8BFD
+        - label:
+            id: sp_status
+            align: CENTER
+            y: 190
+            text_font: montserrat_26
+            text: "Warming up the sensor"
+        - bar:
+            id: sp_bar
+            align: CENTER
+            y: 245
+            width: 320
+            height: 10
+            min_value: 0
+            max_value: 100
+            value: 0
+            bg_color: 0x1B2433
+            radius: 5
+            indicator:
+              bg_color: 0x3D8BFD
+              radius: 5
+        - label:
+            id: sp_hint
+            align: CENTER
+            y: 285
+            text_font: montserrat_18
+            text_color: 0x6B7789
+            text: "Fan starting"
+        - label:
+            align: BOTTOM_MID
+            y: -24
+            text_font: montserrat_14
+            text_color: 0x3A4556
+            text: "v${version}"
+
+    # ---------------- main ----------------
+    - id: main_page
+      bg_color: 0x0B0F17          # v0.3.3: dark page (the theme only reached the widgets)
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - label:
+            id: clock_lbl
+            x: 28
+            y: 18
+            text_font: f_clock
+            text: ""
+        - label:
+            id: date_lbl
+            x: 32
+            y: 92
+            width: 290                 # v0.3.3: wraps instead of running under the buttons
+            long_mode: WRAP
+            text_font: montserrat_20
+            text_color: 0x8B98A9
+            text: ""
+        - button:
+            id: wifi_btn
+            x: 330
+            y: 24
+            width: 56
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label:
+                  id: wifi_icon
+                  align: CENTER
+                  text_font: montserrat_26
+                  text: ""
+            on_click:
+              - lvgl.page.show: wifi_page
+        - button:
+            x: 400
+            y: 24
+            width: 56
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label:
+                  align: CENTER
+                  text_font: montserrat_26
+                  text: ""
+            on_click:
+              - script.execute: ui_settings
+              - lvgl.page.show: settings_page
+        # v0.4.0: outdoor weather, tap for the forecast (hidden while there is no Wi-Fi and no location)
+        - button:
+            id: wx_btn
+            x: 310
+            y: 86
+            width: 160
+            height: 58
+            radius: 29
+            bg_color: 0x141B26
+            shadow_width: 0
+            pad_all: 0                  # v0.6.1: the theme's padding pushed the icon into the number
+            widgets:
+              - label: { id: wx_i, align: LEFT_MID, x: 14, text_font: f_wx, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wx_t, align: RIGHT_MID, x: -18, text_font: montserrat_26, text_color: 0xE6EDF3, text: "" }
+            on_click:
+              - script.execute: ui_weather
+              - lvgl.page.show: weather_page
+        # the ring
+        - arc:
+            id: ring
+            align: TOP_MID
+            y: 140
+            width: 360
+            height: 360
+            start_angle: 135
+            end_angle: 45
+            min_value: 0
+            max_value: 100
+            value: 100
+            adjustable: false
+            arc_width: 26
+            arc_color: 0x1B2433
+            indicator:
+              arc_width: 26
+              arc_color: 0x3D8BFD
+            knob:
+              opa: TRANSP
+        - label:
+            id: lvl_lbl
+            align: TOP_MID
+            y: 265
+            width: 300
+            text_align: CENTER
+            long_mode: WRAP
+            text_font: f_level
+            text: "Warming up"
+        - obj:                          # v0.7.0: tap the ring for the overall graph
+            align: TOP_MID
+            y: 190
+            width: 260
+            height: 250
+            bg_opa: TRANSP
+            border_width: 0
+            scrollable: false
+            on_click:
+              - lambda: 'id(shown_metric) = 8;'
+              - script.execute: show_detail
+        - label:
+            id: lvl_sub
+            align: TOP_MID
+            y: 474                      # below the ring's open bottom (the arc ends reach y ~447)
+            width: 440
+            text_align: CENTER
+            text_font: montserrat_20
+            text_color: 0x8B98A9
+            text: "Air quality"
+        # eight tiles: CO2 PM2.5 VOC NOx / Temp Humidity AH Dew point
+        - obj:
+            id: tiles
+            x: 14
+            y: 520
+            width: 452
+            height: 266
+            bg_opa: TRANSP
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: GRID
+              grid_columns: [FR(1), FR(1), FR(1), FR(1)]
+              grid_rows: [FR(1), FR(1)]
+              pad_row: 12
+              pad_column: 10
+            widgets:
+              - button: { id: t0, grid_cell_column_pos: 0, grid_cell_row_pos: 0, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t0n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "CO2", text_color: 0x8B98A9}},
+                             {label: {id: t0v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t0u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "ppm"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 0;', script.execute: show_detail ] }
+              - button: { id: t1, grid_cell_column_pos: 1, grid_cell_row_pos: 0, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t1n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "PM2.5", text_color: 0x8B98A9}},
+                             {label: {id: t1v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t1u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "ug/m3"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 1;', script.execute: show_detail ] }
+              - button: { id: t2, grid_cell_column_pos: 2, grid_cell_row_pos: 0, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t2n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "VOC", text_color: 0x8B98A9}},
+                             {label: {id: t2v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t2u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "index"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 2;', script.execute: show_detail ] }
+              - button: { id: t3, grid_cell_column_pos: 3, grid_cell_row_pos: 0, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t3n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "NOx", text_color: 0x8B98A9}},
+                             {label: {id: t3v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t3u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "index"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 3;', script.execute: show_detail ] }
+              - button: { id: t4, grid_cell_column_pos: 0, grid_cell_row_pos: 1, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t4n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "Temp", text_color: 0x8B98A9}},
+                             {label: {id: t4v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t4u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "F"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 4;', script.execute: show_detail ] }
+              - button: { id: t5, grid_cell_column_pos: 1, grid_cell_row_pos: 1, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t5n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "Humidity", text_color: 0x8B98A9}},
+                             {label: {id: t5v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t5u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "%"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 5;', script.execute: show_detail ] }
+              - button: { id: t6, grid_cell_column_pos: 2, grid_cell_row_pos: 1, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t6n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "Abs. hum.", text_color: 0x8B98A9}},
+                             {label: {id: t6v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t6u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "g/m3"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 6;', script.execute: show_detail ] }
+              - button: { id: t7, grid_cell_column_pos: 3, grid_cell_row_pos: 1, grid_cell_x_align: STRETCH, grid_cell_y_align: STRETCH, styles: tile_style,
+                  widgets: [ {label: {id: t7n, align: TOP_MID, y: 13, text_font: montserrat_16, text: "Dew point", text_color: 0x8B98A9}},
+                             {label: {id: t7v, align: CENTER, y: 4, text_font: f_value, text: "--"}},
+                             {label: {id: t7u, align: BOTTOM_MID, y: -10, text_font: montserrat_16, text_color: 0x8B98A9, text: "F"}} ],
+                  on_click: [ lambda: 'id(shown_metric) = 7;', script.execute: show_detail ] }
+
+    # ---------------- detail (one reading, 24 h graph) ----------------
+    - id: detail_page
+      bg_color: 0x0B0F17          # v0.3.3: dark page (the theme only reached the widgets)
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: main_page
+        - label:
+            id: d_title
+            align: TOP_MID
+            y: 100
+            text_font: montserrat_32
+            text: ""
+        - label:
+            id: d_value
+            align: TOP_MID
+            y: 150
+            text_font: f_huge
+            text: "--"
+        - label:
+            id: d_unit
+            align: TOP_MID
+            y: 285
+            text_font: montserrat_24
+            text_color: 0x8B98A9
+            text: ""
+        - label:
+            id: d_level
+            align: TOP_MID
+            y: 325
+            text_font: montserrat_28
+            text: ""
+        - canvas:
+            id: d_graph
+            x: 20
+            y: 390
+            width: 440
+            height: 200
+            transparent: false
+        # v0.3.3: graph scale (positions set by show_detail)
+        - label: { id: g_hi, x: 28, y: 394, text_font: montserrat_16, text_color: 0x8B98A9, text: "" }
+        - label: { id: g_lo, x: 28, y: 566, text_font: montserrat_16, text_color: 0x8B98A9, text: "" }
+        - label: { id: g_t0, x: 20, y: 594, text_font: montserrat_16, text_color: 0x6B7789, text: "" }
+        - label: { id: g_t1, x: 420, y: 594, text_font: montserrat_16, text_color: 0x6B7789, text: "now" }
+        - label:
+            id: d_range
+            x: 24
+            y: 620
+            text_font: montserrat_18
+            text_color: 0x8B98A9
+            text: ""
+        - obj:                          # v0.6.0: recommended-range colour bar, filled by nudesk::scale_bar()
+            id: d_bar
+            x: 24
+            y: 648
+            width: 432
+            height: 46
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            radius: 0
+            scrollable: false
+        - label:
+            id: d_explain
+            x: 24
+            y: 700
+            width: 432
+            long_mode: WRAP
+            text_font: montserrat_18
+            text_color: 0xB8C2CF
+            text: ""
+
+    # ---------------- weather (v0.4.0, Open-Meteo.com) ----------------
+    - id: weather_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: main_page
+        - label: { id: wx_loc, x: 28, y: 100, width: 424, long_mode: DOT, text_font: montserrat_28, text: "Weather" }
+        - label: { id: wx_big_i, x: 28, y: 158, text_font: f_wxl, text_color: 0xE6EDF3, text: "" }
+        - label: { id: wx_big_t, x: 170, y: 146, text_font: f_huge, text: "" }
+        - label: { id: wx_words, x: 28, y: 290, width: 424, long_mode: WRAP, text_font: montserrat_28, text: "" }
+        - label: { id: wx_more, x: 28, y: 334, width: 440, long_mode: WRAP, text_font: montserrat_18, text_color: 0x8B98A9, text: "" }
+        - obj:
+            id: wx_air
+            x: 18
+            y: 386
+            width: 444
+            height: 98
+            bg_color: 0x141B26
+            bg_opa: COVER
+            radius: 16
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label: { x: 18, y: 14, text_color: 0x8B98A9, text: "Outdoor air (area estimate)" }
+              - label: { id: wx_air_l, x: 18, y: 46, text_font: montserrat_28, text_color: 0xE6EDF3, text: "--" }
+              - label: { id: wx_air_v, align: TOP_RIGHT, x: -18, y: 54, text_color: 0x8B98A9, text: "" }
+        - obj:
+            x: 18
+            y: 500
+            width: 108
+            height: 196
+            bg_color: 0x141B26
+            bg_opa: COVER
+            radius: 16
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label: { id: wd0_n, align: TOP_MID, y: 12, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd0_i, align: TOP_MID, y: 42, text_font: f_wx, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd0_t, align: TOP_MID, y: 98, text_font: montserrat_24, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd0_l, align: TOP_MID, y: 130, text_font: montserrat_20, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd0_p, align: TOP_MID, y: 160, text_font: montserrat_18, text_color: 0x3D8BFD, text: "" }
+        - obj:
+            x: 130
+            y: 500
+            width: 108
+            height: 196
+            bg_color: 0x141B26
+            bg_opa: COVER
+            radius: 16
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label: { id: wd1_n, align: TOP_MID, y: 12, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd1_i, align: TOP_MID, y: 42, text_font: f_wx, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd1_t, align: TOP_MID, y: 98, text_font: montserrat_24, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd1_l, align: TOP_MID, y: 130, text_font: montserrat_20, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd1_p, align: TOP_MID, y: 160, text_font: montserrat_18, text_color: 0x3D8BFD, text: "" }
+        - obj:
+            x: 242
+            y: 500
+            width: 108
+            height: 196
+            bg_color: 0x141B26
+            bg_opa: COVER
+            radius: 16
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label: { id: wd2_n, align: TOP_MID, y: 12, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd2_i, align: TOP_MID, y: 42, text_font: f_wx, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd2_t, align: TOP_MID, y: 98, text_font: montserrat_24, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd2_l, align: TOP_MID, y: 130, text_font: montserrat_20, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd2_p, align: TOP_MID, y: 160, text_font: montserrat_18, text_color: 0x3D8BFD, text: "" }
+        - obj:
+            x: 354
+            y: 500
+            width: 108
+            height: 196
+            bg_color: 0x141B26
+            bg_opa: COVER
+            radius: 16
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label: { id: wd3_n, align: TOP_MID, y: 12, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd3_i, align: TOP_MID, y: 42, text_font: f_wx, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd3_t, align: TOP_MID, y: 98, text_font: montserrat_24, text_color: 0xE6EDF3, text: "" }
+              - label: { id: wd3_l, align: TOP_MID, y: 130, text_font: montserrat_20, text_color: 0x8B98A9, text: "" }
+              - label: { id: wd3_p, align: TOP_MID, y: 160, text_font: montserrat_18, text_color: 0x3D8BFD, text: "" }
+        - label:
+            id: wx_foot
+            x: 28
+            y: 714
+            width: 424
+            long_mode: WRAP
+            text_font: montserrat_18
+            text_color: 0x8B98A9
+            text: ""
+
+    # ---------------- settings ----------------
+    # ---------------- settings (v0.8.0: three pages, no scrolling: a full frame takes 0.1 s to draw) ----------------
+    - id: settings_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: main_page
+        - label: { x: 28, y: 110, text_font: montserrat_28, text: "Settings: screen" }
+        - label: { x: 28, y: 180, text: "Brightness", text_color: 0x8B98A9 }
+        - slider:
+            id: s_bright
+            x: 40
+            y: 220
+            width: 400
+            height: 18
+            min_value: 10
+            max_value: 100
+            value: 80
+            on_release:
+              - number.set:
+                  id: day_bright
+                  value: !lambda return x;
+        - label: { x: 28, y: 280, text: "At night", text_color: 0x8B98A9 }
+        - dropdown:
+            id: s_night
+            x: 28
+            y: 312
+            width: 424
+            options: ["Dim", "Off (tap to wake)", "Same as day"]
+            on_change:
+              - select.set_index:
+                  id: night_mode
+                  index: !lambda return x;
+        - label: { x: 28, y: 390, text: "Night hours", text_color: 0x8B98A9 }
+        - dropdown:
+            id: s_hours
+            x: 28
+            y: 422
+            width: 424
+            options: ["21:00-07:00", "22:00-07:00", "23:00-07:00", "22:00-06:00", "23:00-08:00"]
+            on_change:
+              - select.set_index:
+                  id: night_hours
+                  index: !lambda return x;
+        - label: { x: 28, y: 500, text: "Theme", text_color: 0x8B98A9 }
+        - dropdown:
+            id: s_theme
+            x: 28
+            y: 532
+            width: 424
+            options: ["Auto (dark at night)", "Light", "Dark"]
+            on_change:
+              - select.set_index:
+                  id: theme_sel
+                  index: !lambda return x;
+        - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "1 of 3" }
+        - button:
+            x: 292
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "Next >" }
+            on_click:
+              - lvgl.page.show: settings2_page
+
+    - id: settings2_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: main_page
+        - label: { x: 28, y: 110, text_font: montserrat_28, text: "Settings: units" }
+        - label: { x: 28, y: 180, text: "Temperature", text_color: 0x8B98A9 }
+        - dropdown:
+            id: s_units
+            x: 28
+            y: 212
+            width: 424
+            options: ["Fahrenheit", "Celsius"]
+            on_change:
+              - select.set_index:
+                  id: units_sel
+                  index: !lambda return x;
+        - label: { x: 28, y: 290, text: "Clock", text_color: 0x8B98A9 }
+        - dropdown:
+            id: s_clock
+            x: 28
+            y: 322
+            width: 424
+            options: ["12-hour", "24-hour"]
+            on_change:
+              - select.set_index:
+                  id: clock_sel
+                  index: !lambda return x;
+        - label: { x: 28, y: 400, text: "Screensaver", text_color: 0x8B98A9 }
+        - dropdown:
+            id: s_saver
+            x: 28
+            y: 432
+            width: 424
+            options: ["Off", "After 1 minute", "After 5 minutes", "After 15 minutes", "After 30 minutes"]
+            on_change:
+              - select.set_index:
+                  id: saver_sel
+                  index: !lambda return x;
+        - label: { x: 28, y: 510, text: "Screensaver shows", text_color: 0x8B98A9 }
+        - label: { x: 28, y: 554, text: "Clock" }
+        - switch:
+            id: s_sv1
+            x: 372
+            y: 546
+            width: 80
+            height: 40
+            on_change:
+              - lambda: 'id(saver_show) = (id(saver_show) & ~1) | (x ? 1 : 0);'
+        - label: { x: 28, y: 610, text: "Weather" }
+        - switch:
+            id: s_sv2
+            x: 372
+            y: 602
+            width: 80
+            height: 40
+            on_change:
+              - lambda: 'id(saver_show) = (id(saver_show) & ~2) | (x ? 2 : 0);'
+        - label: { x: 28, y: 666, text: "Air quality" }
+        - switch:
+            id: s_sv4
+            x: 372
+            y: 658
+            width: 80
+            height: 40
+            on_change:
+              - lambda: 'id(saver_show) = (id(saver_show) & ~4) | (x ? 4 : 0);'
+        - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "2 of 3" }
+        - button:
+            x: 28
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "< Previous" }
+            on_click:
+              - lvgl.page.show: settings_page
+        - button:
+            x: 292
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "Next >" }
+            on_click:
+              - lvgl.page.show: settings3_page
+
+    - id: settings3_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: main_page
+        - label: { x: 28, y: 110, text_font: montserrat_28, text: "Settings: more" }
+        - button:
+            x: 28
+            y: 180
+            width: 424
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "What the unit watches" }
+            on_click:
+              - lvgl.page.show: guide_page
+        - button:
+            x: 28
+            y: 262
+            width: 206
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_color: 0xE74C3C, text: "Forget Wi-Fi" }
+            on_click:
+              - lambda: 'id(ask_reset) = 1;'
+              - script.execute: ui_confirm
+              - lvgl.page.show: confirm_page
+        - button:
+            x: 246
+            y: 262
+            width: 206
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_color: 0xE74C3C, text: "Factory reset" }
+            on_click:
+              - lambda: 'id(ask_reset) = 2;'
+              - script.execute: ui_confirm
+              - lvgl.page.show: confirm_page
+        - label:
+            id: s_info
+            clickable: true              # hold it: expert page
+            on_long_press:
+              - script.execute: ui_expert
+              - lvgl.page.show: expert_page
+            x: 28
+            y: 336
+            height: 60
+            width: 424
+            long_mode: WRAP
+            text_font: montserrat_14
+            text_color: 0x6B7789
+            text: ""
+        - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "3 of 3" }
+        - button:
+            x: 28
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "< Previous" }
+            on_click:
+              - lvgl.page.show: settings2_page
+
+    # ---------------- are you sure? (v0.5.0) ----------------
+    - id: confirm_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - label: { id: cf_title, x: 28, y: 220, width: 424, long_mode: WRAP, text_font: montserrat_32, text: "" }
+        - label: { id: cf_text, x: 28, y: 290, width: 424, long_mode: WRAP, text_font: montserrat_20, text_color: 0xB8C2CF, text: "" }
+        - button:
+            id: cf_no
+            x: 28
+            y: 480
+            width: 206
+            height: 72
+            radius: 36
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_24, text: "Cancel" }
+            on_click:
+              - lvgl.page.show: settings3_page
+        - button:
+            id: cf_yes
+            x: 246
+            y: 480
+            width: 206
+            height: 72
+            radius: 36
+            bg_color: 0x141B26
+            widgets:
+              - label: { id: cf_yes_l, align: CENTER, text_font: montserrat_24, text_color: 0xE74C3C, text: "" }
+            on_click:
+              - script.execute: do_reset
+
+    # ---------------- what the unit watches (v0.7.0; v0.8.0: three pages) ----------------
+    - id: guide_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: settings3_page
+        - obj:
+            x: 28
+            y: 96
+            width: 424
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: FLEX
+              flex_flow: COLUMN
+              pad_row: 6
+            widgets:
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_28, text: "What Nu-AQI watches" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "The ring shows the worst of four air readings: CO2, particles, VOC and NOx. Tap the ring or a tile for its graph and recommended range. The line under the ring says what to do." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0x2ECC71, text: "Excellent" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Every air reading is in its recommended range." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0x9BD13A, text: "Good" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Slightly raised. Nothing to do." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xF4C430, text: "Moderate" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Air the room when you can." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xF39C12, text: "Sensitive" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Unhealthy for sensitive people. Open a window or run a fan." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE74C3C, text: "Unhealthy" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Ventilate now and look for the source." }
+        - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "1 of 3" }
+        - button:
+            x: 292
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "Next >" }
+            on_click:
+              - lvgl.page.show: guide2_page
+
+    - id: guide2_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: settings3_page
+        - obj:
+            x: 28
+            y: 96
+            width: 424
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: FLEX
+              flex_flow: COLUMN
+              pad_row: 6
+            widgets:
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_28, text: "What Nu-AQI watches" }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE6EDF3, text: "CO2" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Builds up from breathing in a closed room. High levels make you tired and unfocused." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE6EDF3, text: "PM2.5" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Fine particles from cooking, candles, smoke and dust." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE6EDF3, text: "VOC" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Smells and chemicals from sprays, paint and cooking, compared with what is normal for this room." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE6EDF3, text: "NOx" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Combustion gases from gas burners and traffic." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE6EDF3, text: "Comfort" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Temperature, humidity, absolute humidity and dew point. Their tile border changes colour when the room is too dry, damp, cool or warm. They do not change the ring." }
+        - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "2 of 3" }
+        - button:
+            x: 28
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "< Previous" }
+            on_click:
+              - lvgl.page.show: guide_page
+        - button:
+            x: 292
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "Next >" }
+            on_click:
+              - lvgl.page.show: guide3_page
+
+    - id: guide3_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: settings3_page
+        - obj:
+            x: 28
+            y: 96
+            width: 424
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: FLEX
+              flex_flow: COLUMN
+              pad_row: 6
+            widgets:
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_28, text: "What Nu-AQI watches" }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE6EDF3, text: "Mold watch" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Counts the hours in the last day when the air was damp enough for mold: humidity of 65 % or more, or cold walls and windows close to wet. Under 4 hours is low, 4 to 12 is watch, more is high. Open the Humidity tile to see it." }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE6EDF3, text: "Weather and outdoor air" }
+              - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Used to tell you whether opening a window will help." }
+        - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "3 of 3" }
+        - button:
+            x: 28
+            y: 724
+            width: 160
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "< Previous" }
+            on_click:
+              - lvgl.page.show: guide2_page
+
+    # ---------------- expert (v0.7.0): hold the version line in Settings ----------------
+    - id: expert_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: settings3_page
+        - label: { x: 28, y: 96, text_font: montserrat_28, text: "Expert" }
+        - label: { x: 28, y: 136, width: 424, long_mode: WRAP, text_font: montserrat_16, text_color: 0x8B98A9, text: "Corrections are added to each reading." }
+        - label: { x: 28, y: 192, text: "Temperature" }
+        - label: { id: x_v0, x: 262, y: 192, width: 126, text_align: CENTER, text: "" }
+        - button:
+            x: 196
+            y: 176
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "-" }
+            on_click:
+              - script.execute: { id: xadj, which: 0, dir: -1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 0, dir: -1 }
+        - button:
+            x: 388
+            y: 176
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "+" }
+            on_click:
+              - script.execute: { id: xadj, which: 0, dir: 1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 0, dir: 1 }
+        - label: { x: 28, y: 270, text: "Humidity" }
+        - label: { id: x_v1, x: 262, y: 270, width: 126, text_align: CENTER, text: "" }
+        - button:
+            x: 196
+            y: 254
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "-" }
+            on_click:
+              - script.execute: { id: xadj, which: 1, dir: -1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 1, dir: -1 }
+        - button:
+            x: 388
+            y: 254
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "+" }
+            on_click:
+              - script.execute: { id: xadj, which: 1, dir: 1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 1, dir: 1 }
+        - label: { x: 28, y: 348, text: "CO2" }
+        - label: { id: x_v2, x: 262, y: 348, width: 126, text_align: CENTER, text: "" }
+        - button:
+            x: 196
+            y: 332
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "-" }
+            on_click:
+              - script.execute: { id: xadj, which: 2, dir: -1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 2, dir: -1 }
+        - button:
+            x: 388
+            y: 332
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "+" }
+            on_click:
+              - script.execute: { id: xadj, which: 2, dir: 1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 2, dir: 1 }
+        - label: { x: 28, y: 426, text: "VOC" }
+        - label: { id: x_v3, x: 262, y: 426, width: 126, text_align: CENTER, text: "" }
+        - button:
+            x: 196
+            y: 410
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "-" }
+            on_click:
+              - script.execute: { id: xadj, which: 3, dir: -1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 3, dir: -1 }
+        - button:
+            x: 388
+            y: 410
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "+" }
+            on_click:
+              - script.execute: { id: xadj, which: 3, dir: 1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 3, dir: 1 }
+        - label: { x: 28, y: 504, text: "NOx" }
+        - label: { id: x_v4, x: 262, y: 504, width: 126, text_align: CENTER, text: "" }
+        - button:
+            x: 196
+            y: 488
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "-" }
+            on_click:
+              - script.execute: { id: xadj, which: 4, dir: -1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 4, dir: -1 }
+        - button:
+            x: 388
+            y: 488
+            width: 64
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text_font: montserrat_28, text: "+" }
+            on_click:
+              - script.execute: { id: xadj, which: 4, dir: 1 }
+            on_long_press_repeat:
+              - script.execute: { id: xadj, which: 4, dir: 1 }
+        - button:
+            x: 28
+            y: 580
+            width: 424
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "Calibrate CO2 in fresh air" }
+            on_click:
+              - lambda: 'id(ask_reset) = 3;'
+              - script.execute: ui_confirm
+              - lvgl.page.show: confirm_page
+        - button:
+            x: 28
+            y: 648
+            width: 424
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "Relearn VOC and NOx" }
+            on_click:
+              - lambda: 'id(ask_reset) = 4;'
+              - script.execute: ui_confirm
+              - lvgl.page.show: confirm_page
+        - label: { id: x_info, x: 28, y: 722, width: 424, long_mode: WRAP, text_font: montserrat_14, text_color: 0x6B7789, text: "" }
+
+    # ---------------- screensaver (v0.6.0): black, the block moves every minute ----------------
+    - id: saver_page
+      bg_color: 0x000000
+      bg_opa: COVER
+      scrollable: false
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 480
+            height: 800
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            radius: 0
+            scrollable: false
+            on_press:
+              - lvgl.page.show: main_page
+            widgets:
+              - obj:
+                  id: sv_box
+                  x: 60
+                  y: 240
+                  width: 340
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  clickable: false
+                  scrollable: false
+                  layout:
+                    type: FLEX
+                    flex_flow: COLUMN
+                    pad_row: 8
+                  widgets:
+                    - label: { id: sv_time, text_font: f_clock, text_color: 0xC9D1D9, text: "" }
+                    - label: { id: sv_date, text_font: montserrat_20, text_color: 0x7D8794, text: "" }
+                    - obj:
+                        id: sv_wxrow
+                        width: 340
+                        height: 52
+                        bg_opa: TRANSP
+                        border_width: 0
+                        pad_all: 0
+                        clickable: false
+                        scrollable: false
+                        widgets:
+                          - label: { id: sv_wxi, align: LEFT_MID, text_font: f_wx, text_color: 0xC9D1D9, text: "" }
+                          - label: { id: sv_wxt, align: LEFT_MID, x: 58, text_font: montserrat_28, text_color: 0xC9D1D9, text: "" }
+                    - label: { id: sv_lvl, text_font: montserrat_32, text_color: 0xC9D1D9, text: "" }
+                    - label: { id: sv_why, width: 340, long_mode: WRAP, text_font: montserrat_18, text_color: 0x7D8794, text: "" }
+
+    # ---------------- Wi-Fi ----------------
+    - id: wifi_page
+      bg_color: 0x0B0F17          # v0.3.3: dark page (the theme only reached the widgets)
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: main_page
+        - label: { x: 28, y: 110, text_font: montserrat_28, text: "Wi-Fi (optional)" }
+        - label:
+            id: w_why
+            x: 28
+            y: 150
+            width: 424
+            long_mode: WRAP
+            text_font: montserrat_18
+            text_color: 0x8B98A9
+            text: "Wi-Fi sets the clock from the internet and lets you see the readings in a web browser."
+        - label:
+            id: w_state
+            x: 28
+            y: 222
+            width: 424
+            long_mode: WRAP
+            text_font: montserrat_20
+            text: ""
+        - qrcode:
+            id: w_qr
+            align: TOP_MID
+            y: 310
+            size: 230
+            border_width: 10            # v0.3.4: white edge, some cameras need it on a dark page
+            border_color: 0xFFFFFF
+            light_color: 0xFFFFFF
+            dark_color: 0x000000
+            text: "WIFI:T:WPA;S:${setup_ssid};P:${setup_password};;"
+        - label:
+            id: w_steps
+            x: 28
+            y: 560
+            width: 424
+            long_mode: WRAP
+            text_font: montserrat_18
+            text_color: 0xB8C2CF
+            text: "1. Scan with your phone camera to join ${setup_ssid} (password ${setup_password}).\n2. A page opens: pick your Wi-Fi and type its password.\n3. Done. The screen works the same without Wi-Fi."
+
+# -------------------------------------------------------
+# LOGIC
+# -------------------------------------------------------
+interval:
+  # ---- browser page: settings queued by the page, applied here in the main loop ----
+  - interval: 200ms
+    then:
+      - lambda: |-
+          std::string k, v;
+          while (nuweb::pop(k, v)) {
+            int n = atoi(v.c_str());
+            auto pick = [&](esphome::select::Select *sel) {
+              auto c = sel->make_call(); c.set_index(n); c.perform(); };
+            auto num = [&](esphome::number::Number *x) {
+              auto c = x->make_call(); c.set_value(atof(v.c_str())); c.perform(); };
+            if (k == "units") pick(id(units_sel));
+            else if (k == "night") pick(id(night_mode));
+            else if (k == "hours") pick(id(night_hours));
+            else if (k == "reset") {              // the page asks first; nu_web.h checks it came from our own page
+              if (v == "wifi" || v == "all") { id(ask_reset) = v == "all" ? 2 : 1; id(do_reset).execute(); }
+            }
+            else if (k == "loc") nuwx::set_loc(v);
+            else if (k == "clock") pick(id(clock_sel));
+            else if (k == "saver") pick(id(saver_sel));
+            else if (k == "sv") id(saver_show) = n & 7;
+            else if (k == "xt") { auto c = id(temp_offset_base).make_call(); c.set_value(-atof(v.c_str())); c.perform(); }
+            else if (k == "xh") num(id(hum_off));
+            else if (k == "xc") num(id(co2_off));
+            else if (k == "xv") num(id(voc_off));
+            else if (k == "xn") num(id(nox_off));
+            else if (k == "cal") {               // "co2" = fresh air (420 ppm), "co2=NNN" = a known value, "gas" = VOC/NOx
+              if (v.rfind("co2", 0) == 0) id(co2_cal).execute(v.size() > 4 ? (float) atof(v.c_str() + 4) : 420.0f);
+              else if (v == "gas") id(gas_relearn).execute();
+            }
+            else if (k == "page") {               // test hook: show a page (used with GET /shot)
+              int pg = -1;
+              if (v == "main") pg = id(main_page)->index;
+              else if (v == "settings") { id(ui_settings).execute(); pg = id(settings_page)->index; }
+              else if (v == "wifi") pg = id(wifi_page)->index;
+              else if (v == "guide") pg = id(guide_page)->index;
+              else if (v == "guide2") pg = id(guide2_page)->index;
+              else if (v == "guide3") pg = id(guide3_page)->index;
+              else if (v == "settings2") { id(ui_settings).execute(); pg = id(settings2_page)->index; }
+              else if (v == "settings3") { id(ui_settings).execute(); pg = id(settings3_page)->index; }
+              else if (v == "expert") { id(ui_expert).execute(); pg = id(expert_page)->index; }
+              else if (v == "d8") { id(shown_metric) = 8; id(show_detail).execute(); }
+              else if (v == "weather") pg = id(weather_page)->index;
+              else if (v == "confirm") { id(ask_reset) = 2; id(ui_confirm).execute(); pg = id(confirm_page)->index; }
+              else if (v == "saver") { id(saver_new) = true; id(ui_saver).execute(); pg = id(saver_page)->index; }
+              else if (v.size() == 2 && v[0] == 'd' && v[1] >= '0' && v[1] < '0' + nudesk::M_N) { id(shown_metric) = v[1] - '0'; id(show_detail).execute(); }
+              if (pg >= 0 && id(splash_done)) id(lv).show_page(pg, LV_SCREEN_LOAD_ANIM_NONE, 0);
+            }
+            else if (k == "bench") {              // test hook: ms to draw one fully scrolled frame of the page on screen
+              lv_obj_t *sc = lv_screen_active(); uint32_t t0 = millis(); const int N = 24;
+              for (int i = 0; i < N; i++) { lv_obj_scroll_to_y(sc, (i % 2) ? 0 : 300, LV_ANIM_OFF); lv_obj_invalidate(sc); lv_refr_now(nullptr); App.feed_wdt(); }
+              nudesk::bench() = (int) ((millis() - t0) * 10 / N);
+              ESP_LOGI("bench", "%d.%d ms per frame", nudesk::bench() / 10, nudesk::bench() % 10);
+            }
+            else if (k == "scroll") lv_obj_scroll_to_y(lv_screen_active(), n, LV_ANIM_OFF);
+            else if (k == "theme") pick(id(theme_sel));
+            else if (k == "day") num(id(day_bright));
+            else if (k == "nightb") num(id(night_bright));
+            ESP_LOGI("web", "setting %s = %s", k.c_str(), k == "loc" ? "(location)" : v.c_str());
+          }
+  # ---- browser page: live state, every 2 s ----
+  - interval: 2s
+    then:
+      - lambda: |-
+          using namespace nudesk;
+          float m[M_N] = {id(sen66_co2).state, id(pm_2_5).state, id(sen66_voc).state,
+                          id(sen66_nox).state, id(sen66_temp).state, id(sen66_humid).state,
+                          abs_hum(id(sen66_temp).state, id(sen66_humid).state), dew_point(id(sen66_temp).state, id(sen66_humid).state)};
+          float pa = id(pm_aqi).state;
+          int l = id(level);
+          static std::string s; s.clear(); s.reserve(1600);
+          s += "{\"lvl\":"; s += std::to_string(l);
+          auto wx = nuwx::get(); auto wl = nuwx::loc();
+          const char *why = nuwx::line(l, driver(m[M_CO2], m[M_VOC], m[M_NOX], pa), m[M_DP], m[M_AH], wx);
+          s += ",\"why\":"; nuweb::jstr(s, why);
+          auto now = id(sntp_time).now();
+          if (!now.is_valid()) now = id(rtc_time).now();
+          if (now.is_valid()) {
+            s += ",\"t\":"; nuweb::jstr(s, clock_text(now, true, id(clock_sel).active_index().value_or(0) == 1));
+            s += ",\"d\":"; nuweb::jstr(s, date_text(now));
+          }
+          s += ",\"dk\":"; s += theme_light() ? "0" : "1";
+          s += ",\"un\":"; s += std::to_string(id(units_sel).active_index().value_or(0));
+          s += ",\"bench\":" + std::to_string(nudesk::bench());
+          s += ",\"aq\":"; nuweb::jnum(s, air_score(m[M_CO2], m[M_VOC], m[M_NOX], pa), 0);
+          s += ",\"fl\":"; nuweb::jnum(s, feels_like(m[M_TEMP], m[M_HUM]), 2);
+          s += ",\"mold\":[" + std::to_string(mold().level()) + ","; nuweb::jnum(s, mold().hours(), 1); s += ','; nuweb::jnum(s, mold().surf, 0); s += ']';
+          s += ",\"x\":["; nuweb::jnum(s, 0.0f - id(temp_offset_base).state, 1); s += ','; nuweb::jnum(s, id(hum_off).state, 1); s += ',';
+          nuweb::jnum(s, id(co2_off).state, 0); s += ','; nuweb::jnum(s, id(voc_off).state, 0); s += ','; nuweb::jnum(s, id(nox_off).state, 0); s += ']';
+          s += ",\"m\":[";
+          for (int i = 0; i < M_N; i++) { if (i) s += ','; nuweb::jnum(s, m[i], i == M_TEMP || i == M_DP ? 2 : 1); }
+          s += "],\"ml\":[";
+          for (int i = 0; i < M_N; i++) {
+            if (i) s += ',';
+            int ml = -1;
+            if (!std::isnan(m[i])) ml = (i == M_PM) ? (std::isnan(pa) ? -1 : score_pm(pa)) : metric_level(i, m[i]);
+            s += std::to_string(ml);
+          }
+          s += "],\"s\":{\"units\":"; s += std::to_string(id(units_sel).active_index().value_or(0));
+          s += ",\"night\":"; s += std::to_string(id(night_mode).active_index().value_or(0));
+          s += ",\"hours\":"; s += std::to_string(id(night_hours).active_index().value_or(1));
+          s += ",\"clock\":"; s += std::to_string(id(clock_sel).active_index().value_or(0));
+          s += ",\"saver\":"; s += std::to_string(id(saver_sel).active_index().value_or(0));
+          s += ",\"sv\":"; s += std::to_string(id(saver_show) & 7);
+          s += ",\"theme\":"; s += std::to_string(id(theme_sel).active_index().value_or(0));
+          s += ",\"day\":"; nuweb::jnum(s, id(day_bright).state, 0);
+          s += ",\"nightb\":"; nuweb::jnum(s, id(night_bright).state, 0);
+          s += "},\"wx\":{\"loc\":"; nuweb::jstr(s, wl.set ? wl.name : "");
+          if (wx.ok) {
+            s += ",\"t\":"; nuweb::jnum(s, wx.t, 1); s += ",\"f\":"; nuweb::jnum(s, wx.feels, 1);
+            s += ",\"rh\":"; nuweb::jnum(s, wx.rh, 0); s += ",\"w\":"; nuweb::jnum(s, wx.wind, 1);
+            s += ",\"c\":" + std::to_string(wx.code) + ",\"dy\":" + (wx.day ? "1" : "0");
+            s += ",\"age\":" + std::to_string((millis() - wx.at) / 60000) + ",\"txt\":"; nuweb::jstr(s, nuwx::words(wx.code));
+            s += ",\"d\":[";
+            for (int i = 0; i < wx.days; i++) {
+              if (i) s += ',';
+              s += "["; nuweb::jstr(s, nuwx::dayname(wx.d[i].date, i == 0)); s += "," + std::to_string(wx.d[i].code) + ",";
+              nuweb::jnum(s, wx.d[i].hi, 1); s += ","; nuweb::jnum(s, wx.d[i].lo, 1); s += ","; nuweb::jnum(s, wx.d[i].pop, 0); s += "]";
+            }
+            s += "]";
+          }
+          if (wx.aq_ok) { s += ",\"aqi\":"; nuweb::jnum(s, wx.aqi, 0); s += ",\"pm\":"; nuweb::jnum(s, wx.pm25, 1); s += ",\"al\":" + std::to_string(score_pm(wx.aqi)); }
+          s += "},\"mem\":["; s += std::to_string(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) + "," +
+            std::to_string(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)) + "," +
+            std::to_string(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) + "," +
+            std::to_string(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) + "]";
+          s += ",\"ap\":\"${setup_ssid}\",\"ip\":"; nuweb::jstr(s, id(ip_text).state);
+          s += ",\"ssid\":"; nuweb::jstr(s, id(ssid_text).state);
+          s += ",\"rssi\":"; nuweb::jnum(s, id(wifi_rssi).state, 0);
+          s += ",\"up\":"; s += std::to_string(millis() / 1000);
+          s += ",\"ver\":\"${version}\"}";
+          nuweb::set_state(s);
+  # splash: progress and leaving it
+  - interval: 500ms
+    then:
+      - lambda: |-
+          if (id(splash_done)) return;
+          uint32_t s = (millis() - id(boot_ms)) / 1000;
+          int l = id(level);
+          bool ready = l >= 0 && s >= 4;              // show the logo at least 4 s
+          if (ready || s >= 180) {                    // 3 min max, then the main page shows "--"
+            id(splash_done) = true;
+            id(go_main).execute();
+            return;
+          }
+          int pct = s >= 60 ? 95 : (int) (s * 95 / 60);
+          lv_bar_set_value(id(sp_bar), pct, LV_ANIM_ON);
+          const char *hint = s < 8 ? "Fan starting" : s < 25 ? "Counting particles" :
+                             s < 45 ? "Measuring CO2" : "Calibrating the gas sensor";
+          nudesk::set_text(id(sp_hint), hint);
+  - interval: 2s
+    then:
+      - script.execute: ui_update
+  # chip-heat temperature offset (NU-AQI-3 v5.12/5.13 rule, 20-min lag)
+  - interval: 30s
+    then:
+      - lambda: |-
+          float esp_c = id(esp_temp_c).state;
+          float t_raw = id(sen66_temp).get_raw_state();
+          float base = id(temp_offset_base).state, coeff = id(temp_offset_coeff).state;
+          if (isnan(base)) base = 0;
+          if (isnan(coeff)) coeff = 0;
+          if (isnan(esp_c) || isnan(t_raw)) {
+            id(temp_offset_current) = base;
+            static int miss = 0;
+            if (++miss >= 4) id(temp_offset_ready) = true;
+            return;
+          }
+          float d = esp_c - t_raw;
+          if (d < 0) d = 0;
+          static float d_s = NAN;
+          if (isnan(d_s)) d_s = d; else d_s += (d - d_s) * (30.0f / 1200.0f);
+          id(temp_offset_current) = base + coeff * d_s;
+          id(temp_offset_ready) = true;
+  # NowCast + 24 h history, once a minute
+  - interval: 60s
+    then:
+      - lambda: |-
+          nudesk::nowcast().add(id(pm_2_5).get_raw_state(), id(pm_10_0).get_raw_state());
+          auto &h = nudesk::history();
+          h.sample(nudesk::M_CO2, id(sen66_co2).state);
+          h.sample(nudesk::M_PM, id(pm_2_5).state);
+          h.sample(nudesk::M_VOC, id(sen66_voc).state);
+          h.sample(nudesk::M_NOX, id(sen66_nox).state);
+          h.sample(nudesk::M_TEMP, id(sen66_temp).state);
+          h.sample(nudesk::M_HUM, id(sen66_humid).state);
+          h.sample(nudesk::M_AH, nudesk::abs_hum(id(sen66_temp).state, id(sen66_humid).state));
+          h.sample(nudesk::M_DP, nudesk::dew_point(id(sen66_temp).state, id(sen66_humid).state));
+          h.sample(nudesk::M_AQ, nudesk::air_score(id(sen66_co2).state, id(sen66_voc).state, id(sen66_nox).state, id(pm_aqi).state));
+          h.tick_minute();
+          if (h.ticks == 0) { auto w = nuwx::get(); nudesk::mold().add(id(sen66_temp).state, id(sen66_humid).state, w.ok ? w.t : NAN); }
+          {
+            // v0.3.3: {"step": minutes per value, "h": [[oldest..newest] per metric]}, at most 144 values
+            static float buf[nudesk::History::COARSE];
+            static std::string j; j.clear(); j.reserve(9600);
+            int step = 1;
+            j += "{\"h\":[";
+            for (int mi = 0; mi < nudesk::M_ALL; mi++) {
+              if (mi) j += ',';
+              j += '[';
+              int n = h.series(mi, buf, 144, step);
+              for (int k = 0; k < n; k++) { if (k) j += ','; nuweb::jnum(j, buf[k], mi == nudesk::M_TEMP || mi == nudesk::M_DP ? 2 : 1); }
+              j += ']';
+            }
+            j += "],\"step\":" + std::to_string(step) + "}";
+            nuweb::set_hist(j);
+          }
+
+script:
+  - id: go_main
+    then:
+      - lvgl.page.show: main_page
+  - id: go_detail
+    then:
+      - lvgl.page.show: detail_page
+  - id: apply_brightness
+    then:
+      - lambda: |-
+          if (id(screen_dark)) return;
+          bool night = id(is_night).state;
+          int mode = id(night_mode).active_index().value_or(0);   // 0 dim, 1 off, 2 same
+          float pct = id(day_bright).state;
+          if (night && mode != 2) pct = id(night_bright).state;
+          if (isnan(pct)) pct = 80;
+          auto call = id(backlight).turn_on();
+          call.set_brightness(pct / 100.0f);
+          call.perform();
+
+  - id: ui_wifi
+    then:
+      - lambda: |-
+          bool up = wifi::global_wifi_component->is_connected();
+          lv_obj_set_style_text_color(id(wifi_icon), nudesk::th(up ? 0x2ECC71 : 0x6B7789), 0);
+          char b[200];
+          const char *clk = id(sntp_time).now().is_valid() ? "Clock set from the internet." :
+                            id(rtc_kept_time) ? "Clock kept by the coin cell." : "Clock not set yet.";
+          if (up) {
+            snprintf(b, sizeof(b), "Connected to %s. %s", id(ssid_text).state.c_str(), clk);
+            nudesk::set_text(id(w_state), b);
+            snprintf(b, sizeof(b), "Scan the code (or type http://%s on a phone or computer on the same Wi-Fi) to see the live readings and change settings in a browser.",
+                     id(ip_text).state.c_str());
+            nudesk::set_text(id(w_steps), b);
+          } else {
+            snprintf(b, sizeof(b), "Not connected. %s", clk);
+            nudesk::set_text(id(w_state), b);
+            nudesk::set_text(id(w_steps), "1. Scan with your phone camera to join ${setup_ssid} (password ${setup_password}).\n2. A page opens: pick your Wi-Fi and type its password.\n3. Done. The screen works the same without Wi-Fi.");
+          }
+      # the QR code: join the setup hotspot while offline, open the browser view once connected
+      - lvgl.qrcode.update:
+          id: w_qr
+          text: !lambda |-
+            if (wifi::global_wifi_component->is_connected() && !id(ip_text).state.empty())
+              return std::string("http://") + id(ip_text).state + "/";
+            return std::string("WIFI:T:WPA;S:${setup_ssid};P:${setup_password};;");
+
+  - id: ui_saver
+    then:
+      - lambda: |-
+          using namespace nudesk;
+          int show = id(saver_show) & 7; if (!show) show = 1;
+          auto now = id(sntp_time).now();
+          if (!now.is_valid()) now = id(rtc_time).now();
+          auto w = nuwx::get();
+          bool f = id(units_sel).active_index().value_or(0) == 0;
+          bool c_on = (show & 1) && now.is_valid(), w_on = (show & 2) && w.ok;
+          bool a_on = (show & 4) || (!c_on && !w_on);
+          char b[64];
+          lv_obj_set_hidden(id(sv_time), !c_on); lv_obj_set_hidden(id(sv_date), !c_on);
+          if (c_on) { set_text(id(sv_time), clock_text(now, true, id(clock_sel).active_index().value_or(0) == 1).c_str());
+                      set_text(id(sv_date), date_text(now).c_str()); }
+          lv_obj_set_hidden(id(sv_wxrow), !w_on);
+          if (w_on) { set_text(id(sv_wxi), nuwx::icon(w.code, w.day));
+                      snprintf(b, sizeof(b), "%d\u00B0  %s", (int) lroundf(f ? w.t * 9 / 5 + 32 : w.t), nuwx::words(w.code)); set_text(id(sv_wxt), b); }
+          lv_obj_set_hidden(id(sv_lvl), !a_on); lv_obj_set_hidden(id(sv_why), !a_on);
+          if (a_on) {
+            int l = id(level);
+            float t = id(sen66_temp).state, rh = id(sen66_humid).state;
+            set_text(id(sv_lvl), l < 0 ? "Warming up" : LEVEL_NAME[l]);
+            lv_obj_set_style_text_color(id(sv_lvl), lv_color_hex(l < 0 ? WARM_COL : LEVEL_COL[l]), 0);
+            set_text(id(sv_why), nuwx::line(l, driver(id(sen66_co2).state, id(sen66_voc).state, id(sen66_nox).state, id(pm_aqi).state),
+                                            dew_point(t, rh), abs_hum(t, rh), w));
+          }
+          // move the block once a minute so nothing stays in one place
+          static uint32_t moved = 0;
+          if (id(saver_new) || millis() - moved > 60000UL) {
+            id(saver_new) = false; moved = millis();
+            lv_obj_update_layout(id(sv_box));
+            int rx = 480 - 340 - 24, ry = 800 - (int) lv_obj_get_height(id(sv_box)) - 24;
+            lv_obj_set_pos(id(sv_box), 12 + (int) (esp_random() % (rx > 1 ? rx : 1)), 12 + (int) (esp_random() % (ry > 1 ? ry : 1)));
+          }
+  - id: ui_expert
+    then:
+      - lambda: |-
+          int un = id(units_sel).active_index().value_or(0);
+          auto z = [](float x) { return isnan(x) ? 0.0f : x; };
+          char b[120];
+          float tc = 0.0f - z(id(temp_offset_base).state);
+          snprintf(b, sizeof(b), "%+.1f %s", un ? tc : tc * 1.8f, un ? "\u00B0C" : "\u00B0F"); nudesk::set_text(id(x_v0), b);
+          snprintf(b, sizeof(b), "%+.1f %%", z(id(hum_off).state)); nudesk::set_text(id(x_v1), b);
+          snprintf(b, sizeof(b), "%+.0f ppm", z(id(co2_off).state)); nudesk::set_text(id(x_v2), b);
+          snprintf(b, sizeof(b), "%+.0f", z(id(voc_off).state)); nudesk::set_text(id(x_v3), b);
+          snprintf(b, sizeof(b), "%+.0f", z(id(nox_off).state)); nudesk::set_text(id(x_v4), b);
+          snprintf(b, sizeof(b), "Sensor before correction: %.1f C. Chip %.0f C. Changes show on the next reading.", id(sen66_temp).get_raw_state(), id(esp_temp_c).state);
+          nudesk::set_text(id(x_info), b);
+  - id: xadj
+    mode: queued
+    parameters:
+      which: int
+      dir: int
+    then:
+      - lambda: |-
+          static const float STEP[] = {0.1f, 0.5f, 10, 5, 1};
+          esphome::number::Number *n[] = {id(temp_offset_base), id(hum_off), id(co2_off), id(voc_off), id(nox_off)};
+          if (which < 0 || which > 4) return;
+          float v = n[which]->state; if (isnan(v)) v = 0;
+          v += (which == 0 ? -dir : dir) * STEP[which];          // the temperature number is "reads too high by"
+          v = roundf(v * 10) / 10;
+          if (v < n[which]->traits.get_min_value() || v > n[which]->traits.get_max_value()) return;
+          auto c = n[which]->make_call(); c.set_value(v); c.perform();
+      - script.execute: ui_expert
+  - id: co2_cal                          # forced recalibration: the sensor must be idle for it
+    mode: single
+    parameters:
+      target: float
+    then:
+      - lambda: 'ESP_LOGW("cal", "CO2 recalibration to %.0f ppm", target); id(sen66).stop_measurement();'
+      - delay: 2s
+      - lambda: 'id(sen66).perform_forced_co2_recalibration(target);'
+      - delay: 3s
+      - lambda: |-
+          id(sen66).start_measurement();
+          auto c = id(co2_off).make_call(); c.set_value(0); c.perform();
+      - delay: 3s
+      - lambda: 'id(sen66).start_measurement();'      # again in case the sensor was still busy (does nothing when running)
+  - id: gas_relearn
+    mode: single
+    then:
+      # v0.7.1: the sensor is reset when the unit starts, and that is what clears its VOC/NOx learning
+      - lambda: 'ESP_LOGW("cal", "VOC/NOx relearn: restart");'
+      - delay: 1s
+      - lambda: 'App.safe_reboot();'
+  - id: ui_confirm
+    then:
+      - lambda: |-
+          static const char *const T[] = {"Forget Wi-Fi?", "Factory reset?", "Calibrate CO2?", "Relearn VOC and NOx?"};
+          static const char *const X[] = {
+            "The unit restarts and opens its setup hotspot, so you can join another network. Other settings stay. The graphs start again.",
+            "This erases the Wi-Fi network, the weather location, all settings and the Home Assistant link. The graphs start again. It cannot be undone.",
+            "Only do this after the unit has stood in fresh outdoor air, or at an open window, for 5 minutes. The reading it has now becomes 420 ppm. It cannot be undone.",
+            "The unit restarts. The sensor forgets what is normal for this room and learns it again. VOC and NOx read 100 and 1 at first and settle over the next hours."};
+          static const char *const Y[] = {"Forget", "Reset", "Calibrate", "Relearn"};
+          int w = id(ask_reset); if (w < 1 || w > 4) w = 1;
+          nudesk::set_text(id(cf_title), T[w - 1]);
+          nudesk::set_text(id(cf_text), X[w - 1]);
+          nudesk::set_text(id(cf_yes_l), Y[w - 1]);
+  - id: do_reset
+    mode: single
+    then:
+      - delay: 1s                          # let the browser get its answer
+      - lambda: |-
+          int what = id(ask_reset); id(ask_reset) = 0;
+          if (what == 3 || what == 4) {
+            if (what == 3) id(co2_cal).execute(420.0f); else id(gas_relearn).execute();
+            id(ui_expert).execute(); id(lv).show_page(id(expert_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
+          }
+          else if (what == 2) { ESP_LOGW("reset", "factory reset"); id(factory_reset_btn).press(); }
+          else if (what == 1) {
+            // ESPHome keeps the network under this one key when none is written in the yaml
+            nvs_handle_t h; esp_err_t e = nvs_open("esphome", NVS_READWRITE, &h);
+            if (e == ESP_OK) { e = nvs_erase_key(h, "88491487"); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
+            ESP_LOGW("reset", "forget Wi-Fi: %s", esp_err_to_name(e));
+            if (e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND) App.safe_reboot();
+          }
+  - id: ui_weather
+    then:
+      - lambda: |-
+          using namespace nudesk;
+          auto w = nuwx::get(); auto l = nuwx::loc();
+          bool f = id(units_sel).active_index().value_or(0) == 0;
+          auto T = [&](float c) { return (int) lroundf(f ? c * 9 / 5 + 32 : c); };
+          auto set = [](lv_obj_t *o, const char *t) { if (strcmp(lv_label_get_text(o), t) != 0) nudesk::set_text(o, t); };
+          auto show = [](lv_obj_t *o, bool on) { lv_obj_set_hidden(o, !on); };
+          char b[200];
+          bool up = wifi::global_wifi_component->is_connected();
+          // main page
+          show(id(wx_btn), up || w.ok);
+          set(id(wx_i), w.ok ? nuwx::icon(w.code, w.day) : "\U0000f172");
+          if (w.ok) snprintf(b, sizeof(b), "%d°", T(w.t)); else snprintf(b, sizeof(b), "%s", l.set ? "--" : "Set");
+          set(id(wx_t), b);
+          // weather page
+          set(id(wx_loc), l.set ? l.name : "Weather");
+          set(id(wx_big_i), w.ok ? nuwx::icon(w.code, w.day) : "");
+          if (w.ok) snprintf(b, sizeof(b), "%d", T(w.t)); else b[0] = 0;
+          set(id(wx_big_t), b);
+          set(id(wx_words), w.ok ? nuwx::words(w.code) : !l.set ? "No location yet" : "Waiting for the weather");
+          if (w.ok) snprintf(b, sizeof(b), "Feels like %d°   Humidity %.0f %%   Wind %.0f %s", T(w.feels), w.rh, f ? w.wind * 0.621371f : w.wind, f ? "mph" : "km/h");
+          else if (!l.set) snprintf(b, sizeof(b), "On a phone or computer, open http://%s and type your city under Weather.", id(ip_text).state.c_str());
+          else snprintf(b, sizeof(b), "%s", up ? "This can take a minute." : "Wi-Fi is not connected.");
+          set(id(wx_more), b);
+          show(id(wx_air), l.set);
+          int al = w.aq_ok ? score_pm(w.aqi) : -1;
+          set(id(wx_air_l), al < 0 ? "--" : LEVEL_NAME[al]);
+          lv_obj_set_style_text_color(id(wx_air_l), th(al < 0 ? 0xE6EDF3 : LEVEL_COL[al]), 0);
+          if (w.aq_ok) snprintf(b, sizeof(b), "AQI %.0f   PM2.5 %.0f", w.aqi, w.pm25); else b[0] = 0;
+          set(id(wx_air_v), b);
+          lv_obj_t *n[] = {id(wd0_n), id(wd1_n), id(wd2_n), id(wd3_n)}, *ic[] = {id(wd0_i), id(wd1_i), id(wd2_i), id(wd3_i)};
+          lv_obj_t *hi[] = {id(wd0_t), id(wd1_t), id(wd2_t), id(wd3_t)}, *lo[] = {id(wd0_l), id(wd1_l), id(wd2_l), id(wd3_l)};
+          lv_obj_t *pp[] = {id(wd0_p), id(wd1_p), id(wd2_p), id(wd3_p)};
+          for (int i = 0; i < 4; i++) {
+            bool on = w.ok && i < w.days;
+            show(lv_obj_get_parent(n[i]), on);
+            if (!on) continue;
+            set(n[i], nuwx::dayname(w.d[i].date, i == 0));
+            set(ic[i], nuwx::icon(w.d[i].code, true));
+            snprintf(b, sizeof(b), "%d°", T(w.d[i].hi)); set(hi[i], b);
+            snprintf(b, sizeof(b), "%d°", T(w.d[i].lo)); set(lo[i], b);
+            if (std::isnan(w.d[i].pop)) b[0] = 0; else snprintf(b, sizeof(b), "%.0f %% %s", w.d[i].pop, nuwx::snow(w.d[i].code) ? "snow" : "rain");
+            set(pp[i], b);
+          }
+          if (w.ok) { int m = (millis() - w.at) / 60000; if (m < 1) snprintf(b, sizeof(b), "Updated just now. Weather data by Open-Meteo.com");
+                      else snprintf(b, sizeof(b), "Updated %d min ago. Weather data by Open-Meteo.com", m); }
+          else b[0] = 0;
+          set(id(wx_foot), b);
+
+  # v0.3.5: Auto = light by day, dark in the night hours (dark too while the clock is not set)
+  - id: apply_theme
+    then:
+      - lambda: |-
+          using namespace nudesk;
+          int mode = id(theme_sel).active_index().value_or(0);    // 0 auto, 1 light, 2 dark
+          bool clock_ok = id(sntp_time).now().is_valid() || id(rtc_time).now().is_valid();
+          bool light = mode == 1 || (mode == 0 && clock_ok && !id(is_night).state);
+          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(guide_page)->obj, id(expert_page)->obj};
+          static bool ready = false;
+          if (!ready) { for (auto *p : pages) theme_init(p); ready = true; }
+          if (light == theme_light()) return;
+          theme_light() = light;
+          float worst = 99; std::string txt; int n = 0;
+          for (auto *p : pages) { theme_walk(p, light); theme_check(p, worst, txt, n); }
+          ESP_LOGI("theme", "%s (setting %d): %d texts, lowest contrast %.1f at \"%.40s\"", light ? "light" : "dark", mode, n, worst, txt.c_str());
+          id(ui_wifi).execute();
+
+  - id: ui_update
+    mode: restart
+    then:
+      - lambda: |-
+          id(apply_theme).execute();
+          using namespace nudesk;
+          float co2 = id(sen66_co2).state, voc = id(sen66_voc).state, nox = id(sen66_nox).state;
+          float pa = id(pm_aqi).state, pm = id(pm_2_5).state;
+          float t = id(sen66_temp).state, rh = id(sen66_humid).state;
+          int un = id(units_sel).active_index().value_or(0);
+          int l = combined(co2, voc, nox, pa);
+          id(level) = l;
+          // ring + level
+          uint32_t col = l < 0 ? WARM_COL : LEVEL_COL[l];
+          lv_obj_set_style_arc_color(id(ring), th(col), LV_PART_INDICATOR);
+          lv_arc_set_value(id(ring), l < 0 ? 15 : 100 - l * 15);
+          nudesk::set_text(id(lvl_lbl), l < 0 ? "Warming up" : LEVEL_SHORT[l]);
+          lv_obj_set_style_text_color(id(lvl_lbl), th(col), 0);
+          float ah = abs_hum(t, rh), dp = dew_point(t, rh);
+          nudesk::set_text(id(lvl_sub), nuwx::line(l, driver(co2, voc, nox, pa), dp, ah, nuwx::get()));
+          // tiles
+          lv_obj_t *tile[] = {id(t0), id(t1), id(t2), id(t3), id(t4), id(t5), id(t6), id(t7)};
+          lv_obj_t *val[] = {id(t0v), id(t1v), id(t2v), id(t3v), id(t4v), id(t5v), id(t6v), id(t7v)};
+          float v[] = {co2, pm, voc, nox, t, rh, ah, dp};
+          for (int m = 0; m < M_N; m++) {
+            char b[16];
+            fmt_value(b, sizeof(b), m, v[m], un);
+            nudesk::set_text(val[m], b);
+            int ml = (m == M_PM) ? (isnan(pa) ? -1 : score_pm(pa)) : metric_level(m, v[m]);
+            uint32_t bc = (ml < 0 ? 0x2A3445 : LEVEL_COL[ml]);
+            lv_obj_set_style_border_color(tile[m], th(bc), 0);
+          }
+          nudesk::set_text(id(t4u), unit_text(M_TEMP, un));
+          nudesk::set_text(id(t7u), unit_text(M_DP, un));
+          // clock
+          auto now = id(sntp_time).now();
+          if (!now.is_valid()) now = id(rtc_time).now();
+          if (now.is_valid()) {
+            nudesk::set_text(id(clock_lbl), nudesk::clock_text(now, false, id(clock_sel).active_index().value_or(0) == 1).c_str());
+            nudesk::set_text(id(date_lbl), nudesk::date_text(now).c_str());
+          } else {
+            nudesk::set_text(id(clock_lbl), "");
+            nudesk::set_text(id(date_lbl), "Connect Wi-Fi once to set the clock");
+          }
+          nuwx::tick(wifi::global_wifi_component->is_connected());
+          // screensaver (v0.6.0)
+          {
+            static const uint8_t SV_MIN[] = {0, 1, 5, 15, 30};
+            uint32_t mins = SV_MIN[id(saver_sel).active_index().value_or(0) % 5];
+            if (id(saver_page)->is_showing()) id(ui_saver).execute();
+            else if (mins && id(splash_done) && !id(screen_dark) && !id(confirm_page)->is_showing() &&
+                     lv_display_get_inactive_time(nullptr) >= mins * 60000UL) {
+              id(saver_new) = true; id(ui_saver).execute();
+              id(lv).show_page(id(saver_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
+            }
+          }
+          { // heap watch: a steady fall here over hours would be a leak
+            static uint32_t last = 0;
+            if (millis() - last > 600000UL || last == 0) { last = millis() | 1;
+              ESP_LOGI("mem", "internal free %u, lowest %u, largest %u; PSRAM free %u", (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                       (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                       (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
+          }
+          id(ui_weather).execute();
+          // detail page follows live values while open
+          if (id(detail_page)->is_showing()) id(show_detail).execute();
+
+  - id: show_detail
+    mode: restart
+    then:
+      - lambda: |-
+          using namespace nudesk;
+          int m = id(shown_metric);
+          int un = id(units_sel).active_index().value_or(0);
+          float cur[] = {id(sen66_co2).state, id(pm_2_5).state, id(sen66_voc).state,
+                         id(sen66_nox).state, id(sen66_temp).state, id(sen66_humid).state,
+                          abs_hum(id(sen66_temp).state, id(sen66_humid).state), dew_point(id(sen66_temp).state, id(sen66_humid).state),
+                         air_score(id(sen66_co2).state, id(sen66_voc).state, id(sen66_nox).state, id(pm_aqi).state)};
+          char b[200];
+          nudesk::set_text(id(d_title), TITLE[m]);
+          fmt_value(b, sizeof(b), m, cur[m], un);
+          nudesk::set_text(id(d_value), b);
+          if (m == M_TEMP && !isnan(cur[m])) {
+            float fl = feels_like(cur[M_TEMP], cur[M_HUM]);
+            snprintf(b, sizeof(b), "%s, feels like %.1f", unit_text(m, un), un ? fl : c_to_f(fl));
+          } else if (m == M_HUM) snprintf(b, sizeof(b), "%%, mold watch: %s (%.0f h damp)", MOLD_NAME[mold().level()], mold().hours());
+          else snprintf(b, sizeof(b), "%s", unit_text(m, un));
+          nudesk::set_text(id(d_unit), b);
+          int ml = (m == M_PM) ? (isnan(id(pm_aqi).state) ? -1 : score_pm(id(pm_aqi).state)) : metric_level(m, cur[m]);
+          nudesk::set_text(id(d_level), ml < 0 ? "" : m >= M_TEMP && m < M_AQ ? comfort_name(m, cur[m]) : LEVEL_NAME[ml]);
+          lv_obj_set_style_text_color(id(d_level), th(ml < 0 ? 0xE6EDF3 : LEVEL_COL[ml]), 0);
+          explain(b, sizeof(b), m, un);
+          nudesk::set_text(id(d_explain), b);
+          scale_bar(id(d_bar), m, cur[m], un);
+          // graph (v0.3.3): x = time, as far back as there is data (up to 24 h); gridlines + scale
+          auto &h = history();
+          lv_obj_t *cv = id(d_graph);
+          const int W = 440, H = 200, PT = 14, PB = 14;       // top/bottom room inside the canvas
+          static float sv[History::COARSE + 1];
+          static lv_point_precise_t pts[History::COARSE + 1];
+          int step = 1;
+          int n = h.series(m, sv, 220, step);
+          { int f0 = 0; while (f0 < n && isnan(sv[f0])) f0++;      // v0.6.0: start at the first real value, not at the warm-up gap
+            if (f0 > 0 && f0 < n) { memmove(sv, sv + f0, sizeof(float) * (n - f0)); n -= f0; } else if (f0 >= n) n = 0; }
+          if (!isnan(cur[m])) sv[n++] = cur[m];               // "now" at the right edge
+          lv_canvas_fill_bg(cv, th(0x0F1520), LV_OPA_COVER);
+          float lo = INFINITY, hi = -INFINITY; int good = 0;
+          for (int i = 0; i < n; i++) if (!isnan(sv[i])) { lo = std::min(lo, sv[i]); hi = std::max(hi, sv[i]); good++; }
+          auto PT2 = [](float x, float y) { lv_point_precise_t p; p.x = (lv_value_precise_t) lroundf(x); p.y = (lv_value_precise_t) lroundf(y); return p; };
+          lv_layer_t layer;
+          lv_canvas_init_layer(cv, &layer);
+          lv_draw_line_dsc_t gl; lv_draw_line_dsc_init(&gl);
+          gl.color = th(0x1E2735); gl.width = 1;
+          for (int g = 0; g < 3; g++) { int y = PT + g * (H - PT - PB) / 2; gl.p1 = PT2(0, y); gl.p2 = PT2(W - 1, y); lv_draw_line(&layer, &gl); }
+          if (good < 2) {
+            lv_canvas_finish_layer(cv, &layer);
+            nudesk::set_text(id(d_range), "The graph starts after two minutes");
+            nudesk::set_text(id(g_hi), ""); nudesk::set_text(id(g_lo), ""); nudesk::set_text(id(g_t0), "");
+          } else {
+            // scale: keep a minimum spread so a flat line sits in the middle instead of jumping
+            float minspan = m == M_CO2 ? 50 : m == M_TEMP ? 1.0f : m == M_AH || m == M_DP ? 2 : m == M_HUM ? 4 : m == M_PM ? 4 : 10;
+            float y0 = lo, y1 = hi;
+            if (y1 - y0 < minspan) { float mid = (y0 + y1) / 2; y0 = mid - minspan / 2; y1 = mid + minspan / 2; }
+            if (m != M_TEMP && m != M_DP && y0 < 0) { y1 -= y0; y0 = 0; }
+            auto Y = [&](float x) { return (float) (PT + (y1 - x) / (y1 - y0) * (H - PT - PB)); };
+            float span = (float) ((n - 1) * step);            // minutes from the oldest value to now
+            auto X = [&](int i) { return (float) ((W - 1) * (float) i / (float) (n - 1)); };
+            uint32_t col = ml < 0 ? COMFORT_COL : LEVEL_COL[ml];
+            // soft fill under the line
+            lv_draw_line_dsc_t fl; lv_draw_line_dsc_init(&fl);
+            fl.color = th(col); fl.opa = LV_OPA_20; fl.width = 1;
+            for (int px = 0; px < W; px++) {
+              float fi = (float) px / (W - 1) * (n - 1); int i0 = (int) fi; int i1 = std::min(i0 + 1, n - 1);
+              if (isnan(sv[i0]) || isnan(sv[i1])) continue;
+              float v = sv[i0] + (sv[i1] - sv[i0]) * (fi - i0);
+              fl.p1 = PT2(px, Y(v)); fl.p2 = PT2(px, H - 1); lv_draw_line(&layer, &fl);
+            }
+            lv_draw_line_dsc_t ld; lv_draw_line_dsc_init(&ld);
+            ld.color = th(col); ld.width = 3; ld.round_start = ld.round_end = 1;
+            int k = 0;
+            for (int i = 0; i < n; i++) {
+              if (isnan(sv[i])) { k = 0; continue; }
+              pts[k++] = PT2(X(i), Y(sv[i]));
+              if (k >= 2) { ld.p1 = pts[k - 2]; ld.p2 = pts[k - 1]; lv_draw_line(&layer, &ld); }
+            }
+            lv_canvas_finish_layer(cv, &layer);
+            lv_obj_invalidate(cv);
+            char lo_s[16], hi_s[16], t[48];
+            fmt_value(hi_s, sizeof(hi_s), m, hi, un);
+            fmt_value(lo_s, sizeof(lo_s), m, lo, un);
+            nudesk::set_text(id(g_hi), hi_s);
+            nudesk::set_text(id(g_lo), strcmp(lo_s, hi_s) == 0 ? "" : lo_s);   // a flat line gets one number
+            lv_obj_set_y(id(g_hi), 390 + (int) Y(hi) - 20 < 392 ? 392 : 390 + (int) Y(hi) - 20);
+            lv_obj_set_y(id(g_lo), 390 + (int) Y(lo) + 2 > 570 ? 570 : 390 + (int) Y(lo) + 2);
+            if (span < 90) snprintf(t, sizeof(t), "%.0f min ago", span); else snprintf(t, sizeof(t), "%.0f h ago", span / 60);
+            nudesk::set_text(id(g_t0), t);
+            if (span < 90) snprintf(t, sizeof(t), "%.0f min", span); else snprintf(t, sizeof(t), "%.0f h", span / 60);
+            snprintf(b, sizeof(b), "Last %s: low %s, high %s %s", t, lo_s, hi_s, unit_text(m, un));
+            nudesk::set_text(id(d_range), b);
+          }
+          if (!id(detail_page)->is_showing()) id(go_detail).execute();
+
+  - id: ui_settings
+    then:
+      - lambda: |-
+          lv_slider_set_value(id(s_bright), (int) id(day_bright).state, LV_ANIM_OFF);
+          lv_dropdown_set_selected(id(s_night)->obj, id(night_mode).active_index().value_or(0));
+          lv_dropdown_set_selected(id(s_hours)->obj, id(night_hours).active_index().value_or(1));
+          lv_dropdown_set_selected(id(s_theme)->obj, id(theme_sel).active_index().value_or(0));
+          bool h24 = id(clock_sel).active_index().value_or(0) == 1;
+          static int shown24 = -1;
+          if (shown24 != (int) h24) { shown24 = h24; lv_dropdown_set_options(id(s_hours)->obj, nudesk::hours_options(h24).c_str()); }
+          lv_dropdown_set_selected(id(s_hours)->obj, id(night_hours).active_index().value_or(1));
+          lv_dropdown_set_selected(id(s_units)->obj, id(units_sel).active_index().value_or(0));
+          lv_dropdown_set_selected(id(s_clock)->obj, h24 ? 1 : 0);
+          lv_dropdown_set_selected(id(s_saver)->obj, id(saver_sel).active_index().value_or(0));
+          lv_obj_t *svs[] = {id(s_sv1), id(s_sv2), id(s_sv4)};
+          for (int i = 0; i < 3; i++) { if (id(saver_show) & (1 << i)) lv_obj_add_state(svs[i], LV_STATE_CHECKED); else lv_obj_remove_state(svs[i], LV_STATE_CHECKED); }
+          char b[200];
+          snprintf(b, sizeof(b), "Nu-AQI Desk v${version}, Sensirion SEN66 sensor, chip %.0f C",
+                   id(esp_temp_c).state);
+          nudesk::set_text(id(s_info), b);

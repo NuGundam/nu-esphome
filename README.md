@@ -4,7 +4,7 @@
 [![licence](https://img.shields.io/github/license/NuGundam/nu-esphome?label=licence&color=6fb0ff)](LICENSE)
 [![esphome](badges/esphome.svg)](https://esphome.io)
 
-**The ESPHome firmware behind one Home Assistant house: 21 devices for air quality, HVAC zoning, presence and more.**
+**The ESPHome firmware behind one Home Assistant house: 22 devices for air quality, HVAC zoning, presence and more.**
 
 Everything here is a real config from a working house, not an example. Most of these started
 from stock firmware or a sensor on a breadboard and grew whatever the house turned out to need:
@@ -21,6 +21,7 @@ and failsafes for when Home Assistant goes away.
 | [`nu-esp32-s3-1`](#nu-esp32-s3-1-fresh-air-aqi) | Fresh-air intake air quality and duct fan | ESP32-S3, SEN5x, AC Infinity T8 | Attic |
 | [`nu-aqi-1`, `2`, `4`, `5`, `6`](#nu-aqi-1-2-4-5-6) | Room air quality | ESP32-S3, SHT40, SGP41, SCD40 | Loft, Office 3, Bedroom 2, Master Bedroom, Office 2 |
 | [`nu-aqi-3`](#nu-aqi-3) | Room air quality with a web dashboard | Arduino Nano ESP32, SEN66 | Office 1 |
+| [`nu-aqi-desk`](#nu-aqi-desk) | Stand-alone air quality desk unit with a 5" touch screen and its own web page; works without Home Assistant | Elecrow CrowPanel Advance 5.0 (ESP32-S3), SEN66 | Desk or nightstand |
 | [`airgradient-loft`, `airgradient-kitchen`](#airgradient-loft-airgradient-kitchen) | AirGradient ONE on local firmware | AirGradient I-9PSL | Loft, Kitchen |
 | [`nu-presence-1`, `2`](#nu-presence-1-2) | 60 GHz presence, breathing and light, with a web page | Seeed MR60BHA2 kit | Loft, not installed yet |
 | [`nu-presence-24ghz-1`](#nu-presence-24ghz-1) | 24 GHz presence with its own screen and a tuning page | Waveshare ESP32-S3-LCD-1.47B, LD2410C | Family Room |
@@ -125,6 +126,32 @@ in one sensor.
 - Tuned for heat: 80 MHz CPU and low Wi-Fi power, because a warm board reads the air wrong.
 - Two VOC sensors: "VOC" is smoothed for trends, "VOC Fast" is the same index before smoothing,
   so a short event such as a spray shows up within seconds.
+
+### nu-aqi-desk
+
+A Sensirion SEN66 behind an Elecrow CrowPanel Advance 5" touch screen, used upright (480x800). It is
+made as a gift for a home without Home Assistant: it works alone, and Home Assistant can adopt it
+later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
+[`nu_weather.h`](nu_weather.h), [`nu_web.h`](nu_web.h), [`nu_web_page.h`](nu_web_page.h).
+
+- A ring shows the worst of CO2, PM2.5, VOC and NOx; eight tiles add temperature, humidity,
+  absolute humidity and dew point. Tap a tile or the ring for a 24-hour graph, the recommended
+  indoor range as a colour bar, and one line on what the reading means.
+- A line under the ring says what to do, and uses the outdoor weather and air quality
+  (Open-Meteo, no key) to tell whether opening a window helps.
+- Mold watch counts the damp hours of the last day. This is a rule of thumb, not a standard.
+- Set-up is a hotspot with a QR code on the screen. With no Wi-Fi it still measures; the clock
+  then needs the RTC coin cell.
+- Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
+- Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
+  panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.
+- A hidden expert page (hold the version line in Settings; click it 5 times on the web page) has
+  corrections for each reading and the CO2 fresh-air calibration.
+- The panel is landscape and is rotated in software, so a full frame takes about 0.1 s. Settings
+  and the guide are therefore tap-through pages instead of scrolling lists. The draw buffer is
+  kept at 12 % so it stays in internal RAM.
+- The hotspot password in the yaml is the default shown on the unit's own screen. Change it in
+  `substitutions` if you build one.
 
 ### airgradient-loft, airgradient-kitchen
 
