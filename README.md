@@ -152,8 +152,11 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
 - Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.
-- A hidden expert page (hold the version line in Settings; click it 5 times on the web page) has
-  corrections for each reading and the CO2 fresh-air calibration.
+- A hidden expert page (hold the version line in Settings; click it 5 times on the web page, which
+  counts down the clicks) has corrections for each reading and the CO2 fresh-air calibration.
+- **Device info** (v0.10.0): expert mode lists the firmware, chip, memory, sensor serial number,
+  Wi-Fi signal and last restart. Settings show the brightness in use now, and Wi-Fi strength is
+  given in words.
 - The panel is landscape and is rotated in software, so a full frame takes about 0.1 s. Settings
   and the guide are therefore tap-through pages instead of scrolling lists. The draw buffer is
   kept at 12 % so it stays in internal RAM.

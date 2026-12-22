@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.9.1"
+  version: "0.10.0"
   setup_ssid: "Nu-AQI-Setup"
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
@@ -45,6 +45,8 @@ esphome:
     - nu_web_page.h
     - nu_web.h
     - nu_weather.h
+  on_shutdown:
+    - lambda: nuweb::note_restart();       # so "Last restart" can tell a normal restart from a hang
   on_boot:
     - priority: 900                # after the I2C bus, before the panel and touch
       then:
@@ -73,6 +75,7 @@ esphome:
             static const char FW_MARK[] = "NUAQI-DESK-FW:${version};";
             ESP_LOGI("fw", "%s", FW_MARK);
             nuweb::sh().version = "${version}";
+            nuweb::read_restart();
             nuweb::begin();
             nuwx::setup();
             { std::lock_guard<std::mutex> l(nuweb::sh().mu); nuweb::sh().scale = nudesk::scale_json(); }
@@ -1154,11 +1157,13 @@ lvgl:
             radius: 28
             bg_color: 0x141B26
             widgets:
-              - label: { align: CENTER, text: "  Back" }
+              - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: main_page
         - label: { x: 28, y: 110, text_font: montserrat_28, text: "Settings: screen" }
         - label: { x: 28, y: 180, text: "Brightness", text_color: 0x8B98A9 }
+        - label: { id: s_bright_v, x: 252, y: 180, width: 200, text_align: RIGHT, text: "" }
+        - label: { id: s_now, x: 28, y: 248, width: 424, text_font: montserrat_16, text_color: 0x8B98A9, text: "" }
         - slider:
             id: s_bright
             x: 40
@@ -1168,6 +1173,8 @@ lvgl:
             min_value: 10
             max_value: 100
             value: 80
+            on_change:
+              - lambda: 'char b[12]; snprintf(b, sizeof(b), "%d %%", (int) x); nudesk::set_text(id(s_bright_v), b);'
             on_release:
               - number.set:
                   id: day_bright
@@ -1232,7 +1239,7 @@ lvgl:
             radius: 28
             bg_color: 0x141B26
             widgets:
-              - label: { align: CENTER, text: "  Back" }
+              - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: main_page
         - label: { x: 28, y: 110, text_font: montserrat_28, text: "Settings: units" }
@@ -1335,7 +1342,7 @@ lvgl:
             radius: 28
             bg_color: 0x141B26
             widgets:
-              - label: { align: CENTER, text: "  Back" }
+              - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: main_page
         - label: { x: 28, y: 110, text_font: montserrat_28, text: "Settings: more" }
@@ -1452,7 +1459,7 @@ lvgl:
             radius: 28
             bg_color: 0x141B26
             widgets:
-              - label: { align: CENTER, text: "  Back" }
+              - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: settings3_page
         - obj:
@@ -1508,7 +1515,7 @@ lvgl:
             radius: 28
             bg_color: 0x141B26
             widgets:
-              - label: { align: CENTER, text: "  Back" }
+              - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: settings3_page
         - obj:
@@ -1574,7 +1581,7 @@ lvgl:
             radius: 28
             bg_color: 0x141B26
             widgets:
-              - label: { align: CENTER, text: "  Back" }
+              - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: settings3_page
         - obj:
@@ -1624,9 +1631,21 @@ lvgl:
             radius: 28
             bg_color: 0x141B26
             widgets:
-              - label: { align: CENTER, text: "  Back" }
+              - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: settings3_page
+        - button:
+            x: 272
+            y: 20
+            width: 180
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "Device info >" }
+            on_click:
+              - script.execute: ui_device
+              - lvgl.page.show: device_page
         - label: { x: 28, y: 96, text_font: montserrat_28, text: "Expert" }
         - label: { x: 28, y: 136, width: 424, long_mode: WRAP, text_font: montserrat_16, text_color: 0x8B98A9, text: "Corrections are added to each reading." }
         - label: { x: 28, y: 192, text: "Temperature" }
@@ -1797,6 +1816,28 @@ lvgl:
               - lvgl.page.show: confirm_page
         - label: { id: x_info, x: 28, y: 722, width: 424, long_mode: WRAP, text_font: montserrat_14, text_color: 0x6B7789, text: "" }
 
+    # ---------------- device info (v0.10.0): from the expert page ----------------
+    - id: device_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "  Back" }
+            on_click:
+              - lvgl.page.show: expert_page
+        - label: { x: 28, y: 96, text_font: montserrat_28, text: "Device info" }
+        - label: { id: dv_n, x: 28, y: 150, width: 136, long_mode: CLIP, text_font: montserrat_16, text_line_space: 12, text_color: 0x8B98A9, text: "" }
+        - label: { id: dv_v, x: 172, y: 150, width: 300, long_mode: CLIP, text_font: montserrat_16, text_line_space: 12, text: "" }
+
     # ---------------- screensaver (v0.6.0): black, the block moves every minute ----------------
     - id: saver_page
       bg_color: 0x000000
@@ -1962,6 +2003,7 @@ interval:
               else if (v == "settings2") { id(ui_settings).execute(); pg = id(settings2_page)->index; }
               else if (v == "settings3") { id(ui_settings).execute(); pg = id(settings3_page)->index; }
               else if (v == "expert") { id(ui_expert).execute(); pg = id(expert_page)->index; }
+              else if (v == "device") { id(ui_device).execute(); pg = id(device_page)->index; }
               else if (v == "d8") { id(shown_metric) = 8; id(show_detail).execute(); }
               else if (v == "weather") pg = id(weather_page)->index;
               else if (v == "confirm") { id(ask_reset) = 2; id(ui_confirm).execute(); pg = id(confirm_page)->index; }
@@ -2050,9 +2092,14 @@ interval:
           s += ",\"ap\":\"${setup_ssid}\",\"ip\":"; nuweb::jstr(s, id(ip_text).state);
           s += ",\"ssid\":"; nuweb::jstr(s, id(ssid_text).state);
           s += ",\"rssi\":"; nuweb::jnum(s, id(wifi_rssi).state, 0);
+          s += ",\"br\":" + std::to_string(id(backlight).remote_values.is_on() ? (int) lroundf(id(backlight).remote_values.get_brightness() * 100) : 0);
+          s += ",\"bn\":"; s += id(is_night).state && id(night_mode).active_index().value_or(0) != 2 ? "1" : "0";
           s += ",\"up\":"; s += std::to_string(millis() / 1000);
           s += ",\"ver\":\"${version}\"}";
           nuweb::set_state(s);
+  - interval: 10s                      # device info for expert mode (browser page, and the unit's page while it shows)
+    then:
+      - script.execute: ui_device
   # splash: progress and leaving it
   - interval: 500ms
     then:
@@ -2150,6 +2197,9 @@ script:
           auto call = id(backlight).turn_on();
           call.set_brightness(pct / 100.0f);
           call.perform();
+          char b[64];
+          snprintf(b, sizeof(b), "Screen now: %.0f %%%s", pct, night && mode != 2 ? " (night brightness)" : "");
+          nudesk::set_text(id(s_now), b);
 
   - id: ui_wifi
     then:
@@ -2162,10 +2212,12 @@ script:
           const char *clk = id(sntp_time).now().is_valid() ? "Clock set from the internet." :
                             id(rtc_kept_time) ? "Clock kept by the coin cell." : "Clock not set yet.";
           if (up) {
+            char sg[40] = ""; float r = id(wifi_rssi).state;
+            if (!isnan(r)) snprintf(sg, sizeof(sg), "Signal strength: %s.\n\n", nuweb::wifi_word(r));
             snprintf(b, sizeof(b), "Connected to %s. %s", id(ssid_text).state.c_str(), clk);
             nudesk::set_text(id(w_state), b);
-            snprintf(b, sizeof(b), "Scan this code with your phone camera to open the readings and settings.\n\nThe phone must be on the same Wi-Fi. On a computer, open http://%s or http://${device_name}.local",
-                     id(ip_text).state.c_str());
+            snprintf(b, sizeof(b), "%sScan this code with your phone camera to open the readings and settings.\n\nThe phone must be on the same Wi-Fi. On a computer, open http://%s or http://${device_name}.local",
+                     sg, id(ip_text).state.c_str());
             nudesk::set_text(id(w_steps), b);
           } else {
             int j = nuweb::sh().join;
@@ -2250,6 +2302,51 @@ script:
           snprintf(b, sizeof(b), "%+.0f", z(id(nox_off).state)); nudesk::set_text(id(x_v4), b);
           snprintf(b, sizeof(b), "Sensor before correction: %.1f C. Chip %.0f C. Changes show on the next reading.", id(sen66_temp).get_raw_state(), id(esp_temp_c).state);
           nudesk::set_text(id(x_info), b);
+  - id: ui_device
+    then:
+      - lambda: |-
+          std::vector<std::pair<const char *, std::string>> r;
+          char b[96];
+          bool up = wifi::global_wifi_component->is_connected();
+          auto &sen = *id(sen66);
+          r.push_back({"Firmware", "v${version}, ESPHome " ESPHOME_VERSION});
+          { char t[Application::BUILD_TIME_STR_SIZE]; App.get_build_time_string(t); r.push_back({"Built", t}); }
+          r.push_back({"Board", "Elecrow CrowPanel Advance 5.0"});
+          r.push_back({"Screen", "800 x 480, touch GT911"});
+          static const std::string CHIP = nuweb::chip_text(), MEMORY = nuweb::memory_text();
+          r.push_back({"Chip", CHIP});
+          r.push_back({"Memory", MEMORY});
+          snprintf(b, sizeof(b), "Sensirion SEN66, firmware %u.%u", nuweb::sen_major(sen), nuweb::sen_minor(sen));
+          r.push_back({"Air sensor", b});
+          r.push_back({"Sensor serial", nuweb::sen_serial(sen)[0] ? nuweb::sen_serial(sen) : "not read"});
+          r.push_back({"Name", "${device_name}.local"});
+          { char m[MAC_ADDRESS_PRETTY_BUFFER_SIZE]; r.push_back({"MAC address", get_mac_address_pretty_into_buffer(m)}); }
+          r.push_back({"Wi-Fi", up ? std::string(id(ssid_text).state) : std::string("not connected")});
+          if (up) {
+            r.push_back({"IP address", id(ip_text).state});
+            float s = id(wifi_rssi).state;
+            if (!isnan(s)) {
+              snprintf(b, sizeof(b), "%s (%.0f dBm), channel %d", nuweb::wifi_word(s), s, (int) wifi::global_wifi_component->get_wifi_channel());
+              b[0] = toupper(b[0]); r.push_back({"Signal", b});
+            }
+          }
+          r.push_back({"Home Assistant", api::global_api_server->is_connected() ? "connected" : "not connected"});
+          bool c = id(units_sel).active_index().value_or(0) == 1; float ct = id(esp_temp_c).state;
+          if (!isnan(ct)) { snprintf(b, sizeof(b), "%.0f %s", c ? ct : ct * 1.8f + 32, c ? "\u00B0C" : "\u00B0F"); r.push_back({"Chip temp.", b}); }
+          snprintf(b, sizeof(b), "%u KB internal, %.1f MB PSRAM", (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1048576.0f);
+          r.push_back({"Free memory", b});
+          uint32_t m = millis() / 60000;
+          if (m >= 1440) snprintf(b, sizeof(b), "%u d %u h", (unsigned) (m / 1440), (unsigned) (m / 60 % 24)); else snprintf(b, sizeof(b), "%u h %u min", (unsigned) (m / 60), (unsigned) (m % 60));
+          r.push_back({"Running for", b});
+          r.push_back({"Last restart", nuweb::restart_text()});
+          std::string j = "[", n, v;
+          for (auto &x : r) {
+            if (j.size() > 1) { j += ','; n += '\n'; v += '\n'; }
+            j += '['; nuweb::jstr(j, x.first); j += ','; nuweb::jstr(j, x.second); j += ']';
+            n += x.first; v += x.second;
+          }
+          j += ']'; nuweb::set_dev(j);
+          nudesk::set_text(id(dv_n), n.c_str()); nudesk::set_text(id(dv_v), v.c_str());
   - id: xadj
     mode: queued
     parameters:
@@ -2379,7 +2476,7 @@ script:
           int mode = id(theme_sel).active_index().value_or(0);    // 0 auto, 1 light, 2 dark
           bool clock_ok = id(sntp_time).now().is_valid() || id(rtc_time).now().is_valid();
           bool light = mode == 1 || (mode == 0 && clock_ok && !id(is_night).state);
-          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(ota_page)->obj, id(guide_page)->obj, id(expert_page)->obj};
+          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(ota_page)->obj, id(guide_page)->obj, id(expert_page)->obj, id(device_page)->obj};
           static bool ready = false;
           if (!ready) { for (auto *p : pages) theme_init(p); ready = true; }
           if (light == theme_light()) return;
@@ -2558,6 +2655,7 @@ script:
     then:
       - lambda: |-
           lv_slider_set_value(id(s_bright), (int) id(day_bright).state, LV_ANIM_OFF);
+          { char p[12]; snprintf(p, sizeof(p), "%.0f %%", id(day_bright).state); nudesk::set_text(id(s_bright_v), p); }
           lv_dropdown_set_selected(id(s_night)->obj, id(night_mode).active_index().value_or(0));
           lv_dropdown_set_selected(id(s_hours)->obj, id(night_hours).active_index().value_or(1));
           lv_dropdown_set_selected(id(s_theme)->obj, id(theme_sel).active_index().value_or(0));
@@ -2571,6 +2669,7 @@ script:
           lv_obj_t *svs[] = {id(s_sv1), id(s_sv2), id(s_sv4)};
           for (int i = 0; i < 3; i++) { if (id(saver_show) & (1 << i)) lv_obj_add_state(svs[i], LV_STATE_CHECKED); else lv_obj_remove_state(svs[i], LV_STATE_CHECKED); }
           char b[200];
-          snprintf(b, sizeof(b), "Nu-AQI Desk v${version}, Sensirion SEN66 sensor, chip %.0f C",
-                   id(esp_temp_c).state);
+          if (wifi::global_wifi_component->is_connected() && !isnan(id(wifi_rssi).state))
+            snprintf(b, sizeof(b), "Nu-AQI Desk v${version}. Wi-Fi: %s signal. Hold this line for expert mode.", nuweb::wifi_word(id(wifi_rssi).state));
+          else snprintf(b, sizeof(b), "Nu-AQI Desk v${version}. Hold this line for expert mode.");
           nudesk::set_text(id(s_info), b);

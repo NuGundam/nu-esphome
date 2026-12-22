@@ -4,6 +4,7 @@
 //   GET  /history  24 h of 15-min averages per metric, JSON (built every minute)
 //   GET  /firmware the update page; it sends the file to ESPHome's own POST /update
 //   While the setup hotspot is open every other GET gets the Wi-Fi set-up page (web/setup.html).
+//   GET  /device   hardware and network details for expert mode, JSON [[name, value], ...] (every 10 s)
 //   POST /set?k=<key>&v=<value>   change a setting; applied in the main loop
 // The web server runs in its own task, so it never touches entities or LVGL: it only copies
 // strings built by the main loop, and queues setting changes for the main loop to apply.
@@ -19,6 +20,12 @@
 #endif
 #include "nu_web_page.h"
 #include "nvs.h"
+#include "esphome/core/preferences.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_psram.h"
+#include "esp_system.h"
+#include "esphome/components/sen6x/sen6x.h"
 
 namespace nuweb {
 using namespace esphome;
@@ -29,6 +36,7 @@ struct Shared {
   std::mutex mu;
   std::string state = "{}";
   std::string hist = "{}";
+  std::string dev = "[]";
   std::string scale = "[]";                             // recommended ranges, set once
   std::string version;                                  // set once at boot
   std::atomic<int> join{0};                             // Wi-Fi set-up: 0 nothing sent, 1 joining, 2 failed, 3 connected
@@ -41,6 +49,7 @@ inline Shared &sh() { static Shared s; return s; }
 // swap, not copy: both strings keep their memory, so the steady state allocates nothing
 inline void set_state(std::string &s) { std::lock_guard<std::mutex> l(sh().mu); sh().state.swap(s); }
 inline void set_hist(std::string &s) { std::lock_guard<std::mutex> l(sh().mu); sh().hist.swap(s); }
+inline void set_dev(std::string &s) { std::lock_guard<std::mutex> l(sh().mu); sh().dev.swap(s); }
 inline bool pop(std::string &k, std::string &v) {
   std::lock_guard<std::mutex> l(sh().mu);
   if (sh().q.empty()) return false;
@@ -57,7 +66,7 @@ class Handler : public AsyncWebHandler {
 #endif
     std::array<char, AsyncWebServerRequest::URL_BUF_SIZE> b;
     StringRef u = req->url_to(b);
-    return u == "/" || u == "/state" || u == "/history" || u == "/set" || u == "/scale" || u == "/shot" ||
+    return u == "/" || u == "/state" || u == "/history" || u == "/set" || u == "/scale" || u == "/shot" || u == "/device" ||
            u == "/firmware" || u == "/fw-version" || u == "/setup" || u == "/setup-state";
   }
   void handleRequest(AsyncWebServerRequest *req) override {
@@ -103,7 +112,7 @@ class Handler : public AsyncWebHandler {
       return;
     }
     std::string body;
-    { std::lock_guard<std::mutex> l(sh().mu); body = (u == "/state") ? sh().state : (u == "/scale") ? sh().scale : sh().hist; }
+    { std::lock_guard<std::mutex> l(sh().mu); body = (u == "/state") ? sh().state : (u == "/scale") ? sh().scale : (u == "/device") ? sh().dev : sh().hist; }
     auto *r = req->beginResponse(200, "application/json", body);
     r->addHeader("Cache-Control", "no-store");
     req->send(r);
@@ -132,5 +141,56 @@ inline void jstr(std::string &s, const std::string &x) {
   s += '"';
   for (char c : x) { if (c == '"' || c == '\\') s += '\\'; if ((unsigned char) c >= 0x20) s += c; }
   s += '"';
+}
+
+// ---- device info (v0.10.0) ----
+inline const char *wifi_word(float rssi) {              // same steps as sig() in web/index.html
+  return std::isnan(rssi) ? "no" : rssi >= -55 ? "excellent" : rssi >= -67 ? "good" : rssi >= -75 ? "fair" : "weak";
+}
+// ESPHome reads the sensor's serial number and firmware at start but only logs them. The class is final and
+// the fields are protected; naming a member in an explicit template instantiation is allowed.
+using Sen = sen6x::SEN6XComponent;
+char (&sen_serial(Sen &))[33];
+uint8_t &sen_major(Sen &);
+uint8_t &sen_minor(Sen &);
+template<char (Sen::*P)[33]> struct SenSerial { friend char (&sen_serial(Sen &s))[33] { return s.*P; } };
+template<uint8_t Sen::*P> struct SenMajor { friend uint8_t &sen_major(Sen &s) { return s.*P; } };
+template<uint8_t Sen::*P> struct SenMinor { friend uint8_t &sen_minor(Sen &s) { return s.*P; } };
+template struct SenSerial<&Sen::serial_number_>;
+template struct SenMajor<&Sen::firmware_version_major_>;
+template struct SenMinor<&Sen::firmware_version_minor_>;
+
+inline std::string chip_text() {
+  esp_chip_info_t c; esp_chip_info(&c);
+  char b[64]; snprintf(b, sizeof(b), "ESP32-S3 rev %d.%d, %d cores, %u MHz", c.revision / 100, c.revision % 100, c.cores,
+                       (unsigned) (arch_get_cpu_freq_hz() / 1000000));
+  return b;
+}
+inline std::string memory_text() {
+  uint32_t f = 0; esp_flash_get_size(nullptr, &f);
+  char b[48]; snprintf(b, sizeof(b), "%u MB flash, %u MB PSRAM", (unsigned) (f >> 20), (unsigned) (esp_psram_get_size() >> 20));
+  return b;
+}
+// With code and constants in PSRAM an ESP32-S3 can report a normal restart as a watchdog reset (ESPHome's debug
+// component notes the same). So a planned restart leaves a mark, which the next start reads and clears.
+inline bool &planned() { static bool p = false; return p; }
+inline ESPPreferenceObject restart_mark() { return global_preferences->make_preference<uint32_t>(0x4E755273); }
+inline void note_restart() { auto p = restart_mark(); uint32_t v = 1; if (p.save(&v)) global_preferences->sync(); }
+inline void read_restart() {
+  auto p = restart_mark(); uint32_t v = 0;
+  planned() = p.load(&v) && v == 1;
+  if (planned()) { v = 0; if (p.save(&v)) global_preferences->sync(); }
+}
+inline const char *restart_text() {
+  if (planned() && (esp_reset_reason() == ESP_RST_WDT || esp_reset_reason() == ESP_RST_SW)) return "Normal restart or update";
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "Power switched on";
+    case ESP_RST_SW: return "Normal restart or update";
+    case ESP_RST_BROWNOUT: return "Supply voltage too low";
+    case ESP_RST_PANIC: return "Software fault";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "Watchdog (it stopped responding)";
+    case ESP_RST_EXT: case ESP_RST_USB: return "Reset button or USB";
+    default: return "Unknown";
+  }
 }
 }  // namespace nuweb

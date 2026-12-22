@@ -73,6 +73,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div class="row"><label for="s_units">Temperature</label><select id="s_units" data-k="units"><option>Fahrenheit</option><option>Celsius</option></select></div>
 <div class="row"><label for="s_clock">Clock</label><select id="s_clock" data-k="clock"><option>12-hour</option><option>24-hour</option></select></div>
 <div class="row"><label for="s_day">Screen brightness</label><div class="rng"><input id="s_day" data-k="day" type="range" min="10" max="100" step="5"><span id="s_day_o"></span></div></div>
+<div class="row"><span>Brightness now</span><span id="s_now">--</span></div>
 <div class="row"><label for="s_night">At night</label><select id="s_night" data-k="night"><option>Dim</option><option>Off (tap to wake)</option><option>Same as day</option></select></div>
 <div class="row"><label for="s_nb">Night brightness</label><div class="rng"><input id="s_nb" data-k="nightb" type="range" min="1" max="50" step="1"><span id="s_nb_o"></span></div></div>
 <div class="row"><label for="s_hours">Night hours</label><select id="s_hours" data-k="hours"><option>21:00-07:00</option><option>22:00-07:00</option><option>23:00-07:00</option><option>22:00-06:00</option><option>23:00-08:00</option></select></div>
@@ -83,7 +84,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div id="rc" hidden><div id="rct"></div><div class="srch" style="margin:10px 0 0"><button id="ry" class="red"></button><button id="rn">Cancel</button></div></div>
 </section>
 <section id="guide" hidden><h2>What Nu-AQI watches</h2><p>The ring shows the worst of four air readings: CO2, particles, VOC and NOx. Click the ring or a tile for its graph and recommended range. The line under the ring says what to do.</p><h3 style="color:var(--l0)">Excellent</h3><p>Every air reading is in its recommended range.</p><h3 style="color:var(--l1)">Good</h3><p>Slightly raised. Nothing to do.</p><h3 style="color:var(--l2)">Moderate</h3><p>Air the room when you can.</p><h3 style="color:var(--l3)">Sensitive</h3><p>Unhealthy for sensitive people. Open a window or run a fan.</p><h3 style="color:var(--l4)">Unhealthy</h3><p>Ventilate now and look for the source.</p><h3>CO2</h3><p>Builds up from breathing in a closed room. High levels make you tired and unfocused.</p><h3>PM2.5</h3><p>Fine particles from cooking, candles, smoke and dust.</p><h3>VOC</h3><p>Smells and chemicals from sprays, paint and cooking, compared with what is normal for this room.</p><h3>NOx</h3><p>Combustion gases from gas burners and traffic.</p><h3>Comfort</h3><p>Temperature, humidity, absolute humidity and dew point. Their tile border changes colour when the room is too dry, damp, cool or warm. They do not change the ring.</p><h3>Mold watch</h3><p>Counts the hours in the last day when the air was damp enough for mold: humidity of 65 % or more, or cold walls and windows close to wet. Under 4 hours is low, 4 to 12 is watch, more is high. Click the Humidity tile to see it.</p><h3>Weather and outdoor air</h3><p>Used to tell you whether opening a window will help.</p></section>
-<section id="xp" hidden><h2>Expert</h2><div class="info">Corrections are added to each reading. Click the version line 5 times to show or hide this.</div>
+<section id="xp" hidden><div class="gh"><h2>Expert</h2><div class="srch" style="margin:0"><button id="xq">Close expert mode</button></div></div><div class="info">Corrections are added to each reading.</div>
 <div class="row"><label for="x0">Temperature (<span id="xtu"></span>)</label><input id="x0" type="number" step="0.1"></div>
 <div class="row"><label for="x1">Humidity (%)</label><input id="x1" type="number" step="0.5" min="-20" max="20"></div>
 <div class="row"><label for="x2">CO2 (ppm)</label><input id="x2" type="number" step="5" min="-300" max="300"></div>
@@ -94,8 +95,9 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div class="row"><span>VOC and NOx</span><div class="srch" style="margin:0"><button id="xg" class="red" data-t="Relearn what is normal" data-v="gas"></button></div></div>
 <div class="info">The unit restarts. They read 100 and 1 at first and settle over the next hours.</div>
 <div class="row"><span>Firmware</span><div class="srch" style="margin:0"><button id="fu">Update firmware</button></div></div>
+<h2 style="margin-top:18px">Device info</h2><div id="dv" class="info">Loading</div>
 </section>
-<section class="info" id="info" style="cursor:default">--</section>
+<section class="info" id="info" style="cursor:default;user-select:none;-webkit-user-select:none"><div id="inf">--</div><div id="icn" role="status" style="color:var(--acc)" hidden></div></section>
 </main>
 <script>
 const hx=a=>a.map(c=>'#'+c.toString(16).padStart(6,'0'));
@@ -138,12 +140,14 @@ if(st.clock!==HRS.k){HRS.k=st.clock;[...$('s_hours').options].forEach((o,i)=>{co
 if(!busy.sv)document.querySelectorAll('[data-b]').forEach(c=>{c.checked=!!(st.sv&c.dataset.b)});
 [['s_units',st.units],['s_night',st.night],['s_hours',st.hours],['s_theme',st.theme],['s_clock',st.clock],['s_saver',st.saver]].forEach(([id,v])=>{if(!busy[id])$(id).selectedIndex=v});
 [['s_day',st.day],['s_nb',st.nightb]].forEach(([id,v])=>{if(!busy[id]){$(id).value=v;$(id+'_o').textContent=Math.round(v)+' %'}});
-$('info').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+' ('+S.rssi+' dBm) · '+S.ip+' · up '+Math.floor(S.up/3600)+' h';
+$('s_now').textContent=S.br==null?'--':S.br<1?'Off, tap the screen to wake it':S.br+' %'+(S.bn?' (night)':'');
+$('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+' · up '+Math.floor(S.up/3600)+' h';
 if(S.mold){$('mold').textContent='Mold watch: '+MOLD[S.mold[0]]+' · damp for '+S.mold[1]+' h in the last day';$('mold').style.color=S.mold[0]?COL[S.mold[0]*2]:''}
 if(S.x)XK.forEach((k,i)=>{const e=$('x'+i);if(document.activeElement!==e&&!busy['x'+i])e.value=i==0&&S.un==0?(S.x[0]*1.8).toFixed(1):S.x[i]});
 $('xtu').textContent=S.un==1?'°C':'°F';
 wx();graph();
 }
+function sig(r){return r>=-55?'excellent':r>=-67?'good':r>=-75?'fair':'weak'}   // same steps as wifi_word() in nu_web.h
 function ico(c,d){return c<0?'':c<2?(d?'☀️':'🌙'):c==2?(d?'⛅':'☁️'):c==3?'☁️':c<50?'🌫️':(c>70&&c<78)||c==85||c==86?'❄️':c>94?'⛈️':'🌧️'}
 function wx(){
 const w=S.wx||{},T=c=>c==null?'--':Math.round(S.un==0?cToF(c):c)+'°';
@@ -239,7 +243,14 @@ if(!armed){armed=1;b.textContent='Are you sure? Click again';t=setTimeout(()=>{a
 clearTimeout(t);armed=0;let ok=false;try{ok=(await fetch('/set?k=cal&v='+b.dataset.v,{method:'POST',headers:{'X-Nu':'1'}})).ok}catch(e){}
 b.textContent=ok?'Started':'The unit did not answer';setTimeout(()=>{b.textContent=b.dataset.t},5000)}});
 $('fu').onclick=()=>{location.href='/firmware'};
-let IC=0;$('info').onclick=()=>{if(++IC%5==0){$('xp').hidden=!$('xp').hidden;if(!$('xp').hidden)$('xp').scrollIntoView({block:'nearest'})}};
+let IC=0,IT=0,DT=0;
+async function dev(){try{const j=await(await fetch('/device',{cache:'no-store'})).json(),d=$('dv');if(!j.length)return;d.textContent='';
+j.forEach(r=>{const e=document.createElement('div'),a=document.createElement('span'),b=document.createElement('span');e.className='row';a.textContent=r[0];b.textContent=r[1];b.style.cssText='color:var(--txt);overflow-wrap:anywhere';e.append(a,b);d.appendChild(e)})}catch(e){}}
+function expert(on){$('xp').hidden=!on;clearInterval(DT);if(on){dev();DT=setInterval(dev,5000);$('xp').scrollIntoView({block:'start'})}}
+$('info').onclick=()=>{if(!$('xp').hidden){$('xp').scrollIntoView({block:'start'});return}
+clearTimeout(IT);const n=5-++IC;if(n<1){IC=0;$('icn').hidden=true;expert(true);return}
+$('icn').hidden=false;$('icn').textContent=n+(n==1?' more click':' more clicks')+' to open expert mode';IT=setTimeout(()=>{IC=0;$('icn').hidden=true},5000)};
+$('xq').onclick=()=>{expert(false);$('info').scrollIntoView({block:'nearest'})};
 $('gb').onclick=()=>{$('guide').hidden=!$('guide').hidden;if(!$('guide').hidden)$('guide').scrollIntoView({block:'start'})};
 $('ringb').onclick=()=>{sel=8;draw();$('gt').scrollIntoView({block:'nearest'})};$('ringb').onkeydown=e=>{if(e.key=='Enter')$('ringb').onclick()};
 fetch('/scale').then(r=>r.json()).then(j=>{SC=j;scale()}).catch(()=>{});
