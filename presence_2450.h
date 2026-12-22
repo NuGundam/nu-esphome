@@ -1,6 +1,17 @@
 #pragma once
 // ─────────────────────────────────────────────────
-//  NU-Presence-24GHz-2  still presence for the LD2450  v1.7  (presence_2450.h)  2026-11-23
+//  NU-Presence-24GHz-2  still presence for the LD2450  v1.8  (presence_2450.h)  2026-12-16
+//  v1.8: rest zones (presence_rest_zones, bit k = zone k is a couch / bed; 0 = off, exactly v1.7). Made after a nap on
+//        the TV Loft couch (2026-12-15): lost 0.6 m short of the Couch zone, so it got Floor's 10 min, and every later
+//        sighting of the sleeper was refused because a new track has to travel 0.5 m first.
+//          reach   a track that goes still within PR_REST_REACH_MM of a rest zone gets that zone's Still hold
+//          seat    when such a track's hold runs out (nobody was seen leaving) the spot is remembered for PR_SEAT_TTL_MS.
+//                  A target within PR_RADIUS_MM of it for PR_SEAT_MS is the same person: counted at once, no travel needed.
+//                  A track that walks out (Clear delay) forgets the seats near it.
+//          clutter a rest zone has no still-clutter spots: someone resting there looks just like one.
+//        Also fixed: the reboot snapshot never stored y (a comment had swallowed it), so a person came back at a wrong
+//        spot after a restart and was held there as a second, invented one. It also keeps whether the person was at an exit, so someone
+//        seated is not cleared 30 s after a restart.
 //  v1.7: tracked zones (presence_track_zones). With a zone switched off, only targets inside the zones still
 //        switched on (+0.3 m) can start, feed or keep a track or trip Moving target, and the edge of those zones
 //        is an exit. All on = anywhere in the room, as before. TV Loft: Couch + Floor only, not the Walkway.
@@ -89,7 +100,9 @@ static void pr_clut_add(float x, float y, uint32_t now) {
   }
   pr_cl[best].x = x; pr_cl[best].y = y; pr_cl[best].n = 1; pr_cl[best].last = now;
 }
+static bool pr_rest_at(float x, float y, float tol);   // v1.8
 static bool pr_clut_at(float x, float y) {   // a known still-clutter spot (seen twice or more)
+  if (pr_rest_at(x, y, 300.0f)) return false;   // v1.8: not on the couch
   for (const auto &c : pr_cl) if (c.n >= 2 && hypotf(c.x - x, c.y - y) < PR_CLUT_MM) return true;
   return false;
 }
@@ -169,6 +182,41 @@ static bool pr_trk_ok(float x, float y, float tol) {
   for (int i = 0; i < 3; i++) if ((pr_trk >> i) & 1 && pr_zone_on(i)) { any = true; if (pr_in_zone(i, x, y, tol)) return true; }
   return !any;   // the tracked zones are not drawn: do not blind the radar
 }
+// v1.8: rest zones and the seats somebody was last seen still in
+static uint8_t pr_rest = 0;
+static constexpr float PR_REST_REACH_MM = 700.0f;       // sat down and lost this far short of the couch is on the couch
+static constexpr uint32_t PR_SEAT_TTL_MS = 4 * 3600000u;
+static constexpr uint32_t PR_SEAT_MS = 3000;            // a target has to be there this long
+static constexpr uint32_t PR_SEAT_GAP_MS = 1000;
+struct PrSeat { bool on = false; float x = 0, y = 0; uint32_t at = 0, from = 0, last = 0; };
+static PrSeat pr_seat[3];
+static void presence_rest_zones(uint8_t mask) { pr_rest = mask & 7; }
+static bool pr_rest_at(float x, float y, float tol) {
+  for (int k = 0; k < 3; k++) if ((pr_rest >> k) & 1 && pr_zone_on(k) && pr_in_zone(k, x, y, tol)) return true;
+  return false;
+}
+static void pr_seat_add(float x, float y, uint32_t now) {
+  int b = 0;
+  for (int i = 0; i < 3; i++) {
+    if (pr_seat[i].on && hypotf(pr_seat[i].x - x, pr_seat[i].y - y) < PR_RADIUS_MM) { b = i; break; }
+    if (!pr_seat[b].on) continue;
+    if (!pr_seat[i].on || now - pr_seat[i].at > now - pr_seat[b].at) b = i;
+  }
+  pr_seat[b] = PrSeat(); pr_seat[b].on = true; pr_seat[b].x = x; pr_seat[b].y = y; pr_seat[b].at = now;
+}
+static void pr_seat_drop(float x, float y) {
+  for (auto &s : pr_seat) if (s.on && hypotf(s.x - x, s.y - y) < 2 * PR_RADIUS_MM) s.on = false;
+}
+// a target at x / y this tick: has it now been at a remembered seat for PR_SEAT_MS?
+static bool pr_seat_hit(float x, float y, uint32_t now) {
+  for (auto &s : pr_seat) {
+    if (!s.on || hypotf(s.x - x, s.y - y) >= PR_RADIUS_MM) continue;
+    if (!s.from || now - s.last > PR_SEAT_GAP_MS) s.from = now ? now : 1;
+    s.last = now;
+    if (now - s.from >= PR_SEAT_MS) { s.on = false; return true; }
+  }
+  return false;
+}
 static bool pr_in_room(float x, float y, float tol) {
   if (!pr_geo.room) return true;
   const float rx = pr_geo.sx + pr_geo.fl * x * pr_geo.co + y * pr_geo.si, ry = pr_geo.sy + pr_geo.fl * x * pr_geo.si - y * pr_geo.co;
@@ -187,7 +235,7 @@ static bool pr_visible(float x, float y) {
 // reboot snapshot, all 32-bit so there is no padding in the checksum
 struct PrSave { uint32_t magic, used[3]; float x[3], y[3]; uint32_t age[3], gap[3], sum; };
 static RTC_NOINIT_ATTR PrSave pr_save;
-static constexpr uint32_t PR_MAGIC = 0x50523136;   // v1.6: new magic, so a snapshot of a pre-lock-on (towel) track is not put back
+static constexpr uint32_t PR_MAGIC = 0x50523138;   // v1.8: new magic, the old snapshots have no y
 static int pr_restored = -1;                     // for the page: -1 no snapshot at boot, else tracks put back
 
 static uint32_t pr_sum(const PrSave &p) {
@@ -200,7 +248,7 @@ static void presence_save(uint32_t now) {
   pr_save.magic = PR_MAGIC;
   for (int k = 0; k < 3; k++) {
     const PrTrack &t = pr_t[k];
-    pr_save.used[k] = t.used && t.lock; pr_save.x[k] = t.x;   // v1.6: checking tracks are not kept pr_save.y[k] = t.y;
+    pr_save.used[k] = t.used && t.lock ? (t.exit ? 2 : 1) : 0; pr_save.x[k] = t.x; pr_save.y[k] = t.y;   // v1.6: checking tracks are not kept; v1.8: 2 = at an exit
     pr_save.age[k] = now - t.seen; pr_save.gap[k] = t.seen - t.moved;
   }
   pr_save.sum = pr_sum(pr_save);
@@ -211,11 +259,11 @@ static void presence_restore(uint32_t now) {
   if (pr_save.magic != PR_MAGIC || pr_save.sum != pr_sum(pr_save)) return;
   pr_restored = 0;
   for (int k = 0; k < 3; k++) {
-    if (pr_save.used[k] != 1) continue;
+    if (pr_save.used[k] != 1 && pr_save.used[k] != 2) continue;
     PrTrack &t = pr_t[k];
     t.used = true; t.x = pr_save.x[k]; t.y = pr_save.y[k];
     t.seen = now - pr_save.age[k]; t.moved = t.seen - pr_save.gap[k];
-    t.ax = t.x; t.ay = t.y; t.born = t.seen - 60000; t.exit = true; t.inz = 0;
+    t.ax = t.x; t.ay = t.y; t.born = t.seen - 60000; t.exit = pr_save.used[k] == 2; t.inz = 0;
     t.lock = true; t.bx = t.fx = t.x; t.by = t.fy = t.y;
     pr_restored++;
   }
@@ -282,6 +330,21 @@ static void presence_tick(const float *x, const float *y, const float *s, bool l
       pr_t[bk].exit = pr_at_exit(pr_t[bk], now);
     }
   }
+  // v1.8: somebody was last seen still at this seat and never left: a target back there is that person, moving or not.
+  // A checking track that already follows the target is confirmed instead of started again.
+  for (int i = 0; i < 3; i++) {
+    if (!ok[i]) continue;
+    int k = -1; bool locked = false;
+    for (int j = 0; j < 3; j++) if (pr_t[j].used && hypotf(pr_t[j].x - x[i], pr_t[j].y - y[i]) < PR_RADIUS_MM) { if (pr_t[j].lock) locked = true; else k = j; }
+    if (locked || !pr_seat_hit(x[i], y[i], now)) continue;
+    if (k < 0) {
+      if (done[i]) continue;
+      k = pr_victim(taken, now); if (k < 0) continue;
+      pr_t[k] = PrTrack(); pr_t[k].used = true; pr_t[k].born = now; pr_t[k].moved = now - PR_EXIT_MS; pr_t[k].exit = false;
+      pr_t[k].x = pr_t[k].ax = pr_t[k].bx = pr_t[k].fx = x[i]; pr_t[k].y = pr_t[k].ay = pr_t[k].by = pr_t[k].fy = y[i];
+    }
+    pr_t[k].seen = now; pr_t[k].lock = true; done[i] = true; taken[k] = true;
+  }
   for (int i = 0; i < 3; i++) {
     if (!ok[i] || done[i] || !moving[i]) continue;   // never moved: not a person yet
     bool body = false;                               // a second return off someone already followed this frame
@@ -300,7 +363,7 @@ static void presence_tick(const float *x, const float *y, const float *s, bool l
     if (!t.lock) {   // v1.6: checking - lost = gone; stood at one spot the whole window = still clutter, gone
       t.limit = PR_FRESH_MS;
       if (now - t.seen >= PR_FRESH_MS) t.used = false;
-      else if (now - t.born >= PR_LOCK_WIN_MS) { pr_clut_add(t.fx, t.fy, now); t.used = false; }
+      else if (now - t.born >= PR_LOCK_WIN_MS) { if (!pr_rest_at(t.fx, t.fy, 300.0f)) pr_clut_add(t.fx, t.fy, now); t.used = false; }   // v1.8: not on the couch
       continue;
     }
     uint32_t h = 0; float ha = 0;   // v1.4: the smallest zone with a hold that it went still in decides, else the general Still hold
@@ -309,10 +372,15 @@ static void presence_tick(const float *x, const float *y, const float *s, bool l
       const float a = pr_zone_area(k);   // v1.5: real area, polygon or rectangle
       if (!h || a < ha) { h = pr_zhold[k]; ha = a; }
     }
-    t.limit = pr_out(t) ? clear_ms : (h ? h : hold_ms);
-    if (now - t.seen >= t.limit) t.used = false;
+    const bool out = pr_out(t);
+    bool rest = false;   // v1.8: went still on or just short of the couch: the couch's hold, if that is longer
+    if (!out) for (int k = 0; k < 3; k++)
+      if ((pr_rest >> k) & 1 && pr_zone_on(k) && pr_in_zone(k, t.x, t.y, PR_REST_REACH_MM)) { rest = true; if (pr_zhold[k] > h) h = pr_zhold[k]; }
+    t.limit = out ? clear_ms : (h ? h : hold_ms);
+    if (now - t.seen >= t.limit) { t.used = false; if (rest) pr_seat_add(t.x, t.y, now); else if (out) pr_seat_drop(t.x, t.y); }
   }
   for (auto &c : pr_cl) if (c.n && now - c.last > PR_CLUT_TTL_MS) c.n = 0;   // v1.6: forget an old spot
+  for (auto &s : pr_seat) if (s.on && now - s.at > PR_SEAT_TTL_MS) s.on = false;   // v1.8
   presence_save(now);
 }
 

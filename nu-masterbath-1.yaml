@@ -1,5 +1,5 @@
 # =======================================================
-# Nu-MasterBath-1  v0.19 - master bath air quality + motion, with a screen
+# Nu-MasterBath-1  v0.20 - master bath air quality + motion, with a screen
 # ESP32-2432S028R "Cheap Yellow Display" + Sensirion SEN54 + HLK-LD2450 24 GHz radar
 # in the masterbath_combo enclosure (SEN54 bay below, screen + radar above, USB-C down).
 #
@@ -52,6 +52,9 @@
 #
 # v0.17 (2026-11-27): page v1.16 - "Rotate view" buttons turn the room map a quarter turn (radar_web_2450.h).
 #
+# v0.20 (2026-12-19): the detail page and the web page showed the filtered copies meant for HA (VOC smoothed and sent
+#   every 50 s, PM held until it moved 1.0) next to live tiles, and the screen repainted every 10 s. Now everything
+#   shown comes from one live snapshot (lv_*, script air_refresh) taken at every 5 s reading. HA values unchanged.
 # v0.18 (2026-11-27): red and blue were swapped on the screen (Heating showed blue, MOTION orange): color_order
 #   is RGB on this panel. HVAC tile uses the HVAC card's run hues (heating red, cooling blue, free cool green,
 #   fresh air teal, purge violet, fan yellow), a little darker so the white text reads.
@@ -109,7 +112,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: "my.nu-masterbath-1"
-    version: "0.18"
+    version: "0.20"
   # HA's "Visit" link = http://<ip>:8080 (the radar map)
   build_flags:
     - "-DUSE_WEBSERVER"
@@ -210,6 +213,46 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # v0.20: one live snapshot of the SEN54 (lv_*), taken at every reading. The tiles, the detail page, the level,
+  # the LED and the web page all read it. The filtered sensor states are only for Home Assistant.
+  - id: lv_pm1
+    type: float
+    initial_value: 'NAN'
+  - id: lv_pm25
+    type: float
+    initial_value: 'NAN'
+  - id: lv_pm4
+    type: float
+    initial_value: 'NAN'
+  - id: lv_pm10
+    type: float
+    initial_value: 'NAN'
+  - id: lv_voc
+    type: float
+    initial_value: 'NAN'
+  - id: lv_tc
+    type: float
+    initial_value: 'NAN'
+  - id: lv_rh
+    type: float
+    initial_value: 'NAN'
+  - id: lv_tf
+    type: float
+    initial_value: 'NAN'
+  - id: lv_fl
+    type: float
+    initial_value: 'NAN'
+  - id: lv_ah
+    type: float
+    initial_value: 'NAN'
+  - id: lv_dew
+    type: float
+    initial_value: 'NAN'
+  - id: lv_at
+    type: uint32_t
+    initial_value: '0'
+  - id: lv_hvac                  # HVAC detail lines with the live VOC / PM2.5 in place of HA's copy
+    type: std::string
   - id: last_touch_ms
     type: uint32_t
     restore_value: no
@@ -568,6 +611,9 @@ sensor:
             alpha: 0.05
             send_every: 10
         - delta: 3.0
+      on_raw_value:               # v0.20: last value of each 5 s reading -> refresh everything shown
+        then:
+          - script.execute: air_refresh
       on_value:
         then:
           - script.execute: win_update
@@ -731,11 +777,15 @@ text_sensor:
     entity_id: ${hvac_entity}
     attribute: sub
     internal: true
+    on_value:                     # v0.20: repaint when it arrives, not at the next tick
+      - script.execute: air_refresh
   - platform: homeassistant
     id: hv_detail
     entity_id: ${hvac_entity}
     attribute: detail
     internal: true
+    on_value:                     # v0.20: repaint when it arrives, not at the next tick
+      - script.execute: air_refresh
   - platform: wifi_info
     ip_address:
       name: "ESP32 IP Address"
@@ -896,15 +946,13 @@ interval:
           c.zname[0] = "${zone1_name}"; c.zname[1] = "${zone2_name}"; c.zname[2] = "${zone3_name}";
           {   // v0.14: air quality + HVAC block for the web page (radar_web_2450.h v1.15)
             std::string j = "{";
-            float tc = id(sen54_temp).state, rh = id(sen54_humid).state, dew = NAN;
-            if (!isnan(tc) && !isnan(rh) && rh > 0.0f) { float g = logf(rh / 100.0f) + 17.62f * tc / (243.12f + tc); dew = 243.12f * g / (17.62f - g) * 1.8f + 32.0f; }
             rw_kn(j, "lvl", id(sensor_ready) ? (float) id(aqi_level_score) : -1.0f);
-            rw_kn(j, "pm1", id(pm_1_0).state); rw_kn(j, "pm25", id(pm_2_5).state); rw_kn(j, "pm4", id(pm_4_0).state); rw_kn(j, "pm10", id(pm_10_0).state);
-            rw_kn(j, "pmaqi", id(avg_pm_aqi).state); rw_kn(j, "voc", id(sen54_voc).state); rw_kn(j, "vocf", id(sen54_voc_fast).state);
-            rw_kn(j, "tf", isnan(tc) ? NAN : tc * 1.8f + 32.0f); rw_kn(j, "fl", id(aqi_feels_like_temperature).state);
-            rw_kn(j, "rh", rh); rw_kn(j, "ah", id(sen54_absolute_humidity).state); rw_kn(j, "dew", dew);
-            rw_ks(j, "pmt", id(pm_aqi_text).state); rw_ks(j, "voct", id(aqi_tvoc_text).state);
-            if (id(hv_head).has_state()) { rw_ks(j, "hv", id(hv_head).state); rw_ks(j, "hvk", id(hv_kind).state); rw_ks(j, "hvs", id(hv_sub_txt).state); rw_ks(j, "hvd", id(hv_detail).state); }
+            rw_kn(j, "pm1", id(lv_pm1)); rw_kn(j, "pm25", id(lv_pm25)); rw_kn(j, "pm4", id(lv_pm4)); rw_kn(j, "pm10", id(lv_pm10));
+            rw_kn(j, "pmaqi", id(avg_pm_aqi).state); rw_kn(j, "voc", id(lv_voc)); rw_kn(j, "vocf", id(sen54_voc).state);
+            rw_kn(j, "tf", id(lv_tf)); rw_kn(j, "fl", id(lv_fl));
+            rw_kn(j, "rh", id(lv_rh)); rw_kn(j, "ah", id(lv_ah)); rw_kn(j, "dew", id(lv_dew));
+            rw_ks(j, "pmt", id(pm_aqi_text).state); rw_ks(j, "voct", std::string(isnan(id(lv_voc)) ? "Warming up" : id(lv_voc) <= 150 ? "Excellent" : id(lv_voc) <= 250 ? "Good" : id(lv_voc) <= 350 ? "Moderate" : id(lv_voc) <= 450 ? "Unhealthy for Sensitive Groups" : "Unhealthy"));
+            if (id(hv_head).has_state()) { rw_ks(j, "hv", id(hv_head).state); rw_ks(j, "hvk", id(hv_kind).state); rw_ks(j, "hvs", id(hv_sub_txt).state); rw_ks(j, "hvd", id(lv_hvac)); }
             j += "\"ok\":1}";
             radar_web_aq(j.c_str());
           }
@@ -1012,20 +1060,15 @@ interval:
           };
           id(nowcast_pm25) = nowcast(c25, n);
           id(nowcast_pm10) = nowcast(c10a, n);
-  # Combined level (0-4) from VOC and PM, NU-AQI-3 bands; then repaint the screen.
+  # v0.20: the readings repaint the screen themselves (air_refresh). This keeps the clock and the HVAC tile
+  # going while the SEN54 gives nothing.
   - interval: 10s
     then:
-      - lambda: |-
-          float voc    = id(sen54_voc).state;
-          float pm_aqi = id(avg_pm_aqi).state;
-          if (!id(sensor_ready) || isnan(voc) || voc <= 0 || isnan(pm_aqi)) {
-            id(aqi_level_score) = -1;
-          } else {
-            int vs = (voc    <= 150) ? 0 : (voc    <= 250) ? 1 : (voc    <= 350) ? 2 : (voc    <= 450) ? 3 : 4;
-            int ps = (pm_aqi <=  50) ? 0 : (pm_aqi <= 100) ? 1 : (pm_aqi <= 150) ? 2 : (pm_aqi <= 200) ? 3 : 4;
-            id(aqi_level_score) = std::max(vs, ps);
-          }
-      - script.execute: ui_update
+      - if:
+          condition:
+            lambda: 'return id(lv_at) == 0 || millis() - id(lv_at) > 9000;'
+          then:
+            - script.execute: air_refresh
   # Backlight: on while occupied (or always, with "Screen Follows Presence" off), 60 s after
   # a touch, and for the first 2 minutes after boot. Only acts when something changed.
   - interval: 1s
@@ -1251,6 +1294,54 @@ touchscreen:
           if (id(cal_state) == 0 && id(touch_map) < 0) id(touch_cal_start).execute();
 
 script:
+  # v0.20: take the live snapshot, work out the level (0-4, NU-AQI-3 bands: the worse of VOC now and the
+  # 12 h PM AQI), then repaint. Temperature and humidity get the same correction as their filters.
+  - id: air_refresh
+    mode: single
+    then:
+      - lambda: |-
+          id(lv_at) = millis();
+          id(lv_pm1)  = id(pm_1_0).get_raw_state();
+          id(lv_pm25) = id(pm_2_5).get_raw_state();
+          id(lv_pm4)  = id(pm_4_0).get_raw_state();
+          id(lv_pm10) = id(pm_10_0).get_raw_state();
+          float voc = id(sen54_voc).get_raw_state();
+          id(lv_voc) = voc > 0.0f ? voc : NAN;
+          const float off = id(temp_offset_current), t_meas = id(sen54_temp).get_raw_state();
+          const float tc = t_meas - off;
+          float rh = id(sen54_humid).get_raw_state();
+          auto ps = [](float t) { return 6.112f * expf(17.62f * t / (243.12f + t)); };
+          if (!isnan(tc) && !isnan(rh)) rh = clamp(rh * ps(t_meas) / ps(tc), 0.0f, 100.0f);
+          id(lv_tc) = tc; id(lv_rh) = rh;
+          id(lv_tf) = id(lv_fl) = id(lv_ah) = id(lv_dew) = NAN;
+          if (!isnan(tc)) id(lv_tf) = tc * 1.8f + 32.0f;
+          if (!isnan(tc) && !isnan(rh)) {
+            id(lv_fl) = id(lv_tf) + 0.1f * (rh - 50.0f);
+            id(lv_ah) = 216.7f * (rh / 100.0f * ps(tc)) / (273.15f + tc);
+            if (rh > 0.0f) {
+              float g = logf(rh / 100.0f) + 17.62f * tc / (243.12f + tc);
+              id(lv_dew) = 243.12f * g / (17.62f - g) * 1.8f + 32.0f;
+            }
+          }
+          const float v = id(lv_voc), p = id(avg_pm_aqi).state;
+          if (!id(sensor_ready) || isnan(v) || isnan(p)) {
+            id(aqi_level_score) = -1;
+          } else {
+            int vs = (v <= 150) ? 0 : (v <= 250) ? 1 : (v <= 350) ? 2 : (v <= 450) ? 3 : 4;
+            int l  = (p <=  50) ? 0 : (p <= 100) ? 1 : (p <= 150) ? 2 : (p <= 200) ? 3 : 4;
+            id(aqi_level_score) = std::max(vs, l);
+          }
+          // HA's HVAC text ends with its own (slower) "VOC n, PM2.5 n" line: show this unit's values there
+          std::string d = id(hv_detail).state;
+          size_t k = d.rfind("\nVOC ");
+          if (k != std::string::npos && !isnan(v) && !isnan(id(lv_pm25))) {
+            char b[40];
+            snprintf(b, sizeof b, "\nVOC %.0f, PM2.5 %.1f", v, id(lv_pm25));
+            size_t e = d.find('\n', k + 1);
+            d.replace(k, e == std::string::npos ? std::string::npos : e - k, b);
+          }
+          id(lv_hvac) = d;
+      - script.execute: ui_update
   # v0.19: HA's windows from the values HA receives: VOC mean of the last 6 changes / 10 min (delta),
   # VOC and PM2.5 mean of the last 4 changes / 3 min. Runs on each reading and on the 10 s tick.
   - id: win_update
@@ -1362,30 +1453,32 @@ script:
               }
               return o;
             };
-            float tc = id(sen54_temp).state, rh = id(sen54_humid).state, dew = NAN;
-            if (!isnan(tc) && !isnan(rh) && rh > 0.0f) { float g = logf(rh / 100.0f) + 17.62f * tc / (243.12f + tc); dew = 243.12f * g / (17.62f - g) * 1.8f + 32.0f; }
+            const float voc = id(lv_voc), p = id(avg_pm_aqi).state, rh = id(lv_rh), ah = id(lv_ah), dew = id(lv_dew);   // v0.20: same snapshot as the tiles
+            const char *vw = isnan(voc) ? "Warming up" : voc <= 150 ? "Excellent" : voc <= 250 ? "Good" : voc <= 350 ? "Moderate" : voc <= 450 ? "Unhealthy for Sensitive Groups" : "Unhealthy";
+            const char *pw = isnan(p) ? "Warming up" : p <= 25 ? "Excellent" : p <= 50 ? "Good" : p <= 100 ? "Moderate" : p <= 150 ? "Unhealthy for Sensitive Groups" : p <= 200 ? "Unhealthy" : p <= 300 ? "Very Unhealthy" : "Hazardous";
+            const char *aw = isnan(ah) ? "Warming up" : ah <= 6.0f ? "Very Dry" : ah <= 8.0f ? "Dry" : ah <= 10.5f ? "Comfortable" : ah <= 12.0f ? "Humid" : ah <= 15.0f ? "Very Humid" : "Excessive";
             s.clear();
             switch (id(detail_idx)) {
               case 1:
-                s = "PM1.0   " + N(id(pm_1_0).state, 1) + " ug/m3\nPM2.5   " + N(id(pm_2_5).state, 1) + " ug/m3\nPM4.0   " + N(id(pm_4_0).state, 1)
-                  + " ug/m3\nPM10    " + N(id(pm_10_0).state, 1) + " ug/m3\n12 h average PM2.5  " + N(id(nowcast_pm25), 1)
-                  + "\n12 h average PM10  " + N(id(nowcast_pm10), 1) + "\nPM AQI  " + N(id(avg_pm_aqi).state, 0) + "\n" + A(id(pm_aqi_text).state);
+                s = "PM1.0   " + N(id(lv_pm1), 1) + " ug/m3\nPM2.5   " + N(id(lv_pm25), 1) + " ug/m3\nPM4.0   " + N(id(lv_pm4), 1)
+                  + " ug/m3\nPM10    " + N(id(lv_pm10), 1) + " ug/m3\n12 h average PM2.5  " + N(id(nowcast_pm25), 1)
+                  + "\n12 h average PM10  " + N(id(nowcast_pm10), 1) + "\nPM AQI (12 h)  " + N(p, 0) + "\n" + pw;
                 break;
               case 2:
-                s = "VOC index  " + N(id(sen54_voc).state, 0) + "\nVOC Fast  " + N(id(sen54_voc_fast).state, 0) + "\n" + A(id(aqi_tvoc_text).state)
+                s = "VOC index now  " + N(voc, 0) + "\nSmoothed  " + N(id(sen54_voc).state, 0) + "\n" + vw
                   + "\n\n100 is this room's normal. Higher means more VOC than usual.";
                 break;
               case 3:
-                s = "Temperature  " + N(isnan(tc) ? NAN : tc * 1.8f + 32.0f, 1) + " F\nFeels like  " + N(id(aqi_feels_like_temperature).state, 1)
+                s = "Temperature  " + N(id(lv_tf), 1) + " F\nFeels like  " + N(id(lv_fl), 1)
                   + " F\nDew point  " + N(dew, 1) + " F\nSensor offset  -" + N(id(temp_offset_current) * 1.8f, 1) + " F\nBoard  " + N(id(esp_temp).state, 0) + " F";
                 break;
               case 4:
-                s = "Relative humidity  " + N(rh, 0) + " %\nAbsolute humidity  " + N(id(sen54_absolute_humidity).state, 1) + " g/m3\nDew point  " + N(dew, 1)
-                  + " F\n" + A(id(aqi_ah).state);
+                s = "Relative humidity  " + N(rh, 0) + " %\nAbsolute humidity  " + N(ah, 1) + " g/m3\nDew point  " + N(dew, 1)
+                  + " F\n" + aw;
                 break;
               case 5:
                 if (!id(hv_head).has_state()) s = "No data from Home Assistant yet.";
-                else s = A(id(hv_head).state) + "\n\n" + A(id(hv_detail).state);
+                else s = A(id(hv_head).state) + "\n\n" + A(id(lv_hvac));
                 break;
               case 6: {
                 float n = id(t_count).state;
@@ -1403,8 +1496,7 @@ script:
               default: {
                 static const char *nm[] = {"Excellent", "Good", "Moderate", "Sensitive", "Unhealthy"};
                 int l = id(aqi_level_score);
-                s = std::string("Level: ") + (l < 0 ? "Warming up" : nm[l > 4 ? 4 : l]) + "\nVOC: " + A(id(aqi_tvoc_text).state) + "\nParticles: "
-                  + A(id(pm_aqi_text).state) + "\nPM AQI  " + N(id(avg_pm_aqi).state, 0) + "\n\nThe level is the worse of VOC and particles.";
+                s = std::string("Level: ") + (l < 0 ? "Warming up" : nm[l > 4 ? 4 : l]) + "\nVOC  " + N(voc, 0) + ": " + vw + "\nPM2.5 now  " + N(id(lv_pm25), 1) + " ug/m3\nPM AQI (12 h)  " + N(p, 0) + ": " + pw + "\n\nThe level is the worse of VOC and particles.";
                 break;
               }
             }
@@ -1554,7 +1646,7 @@ script:
           id: pm_val
           text: !lambda |-
             static char buf[16];
-            float v = id(pm_2_5).get_raw_state();
+            float v = id(lv_pm25);
             if (isnan(v)) return "--";
             snprintf(buf, sizeof(buf), "%.1f", v);
             return buf;
@@ -1570,7 +1662,7 @@ script:
           id: voc_val
           text: !lambda |-
             static char buf[16];
-            float v = id(sen54_voc).get_raw_state();
+            float v = id(lv_voc);
             if (isnan(v) || v <= 0) return "--";
             snprintf(buf, sizeof(buf), "%.0f", v);
             return buf;
@@ -1578,15 +1670,15 @@ script:
           id: temp_val
           text: !lambda |-
             static char buf[16];
-            float v = id(sen54_temp).state;
+            float v = id(lv_tf);
             if (isnan(v)) return "--";
-            snprintf(buf, sizeof(buf), "%.1f°", v * 1.8f + 32.0f);
+            snprintf(buf, sizeof(buf), "%.1f°", v);
             return buf;
       - lvgl.label.update:
           id: hum_val
           text: !lambda |-
             static char buf[16];
-            float v = id(sen54_humid).state;
+            float v = id(lv_rh);
             if (isnan(v)) return "--";
             snprintf(buf, sizeof(buf), "%.0f%%", v);
             return buf;
@@ -1594,7 +1686,7 @@ script:
           id: hum_sub
           text: !lambda |-
             static char buf[24];
-            float v = id(sen54_absolute_humidity).state;
+            float v = id(lv_ah);
             if (isnan(v)) return "Humidity";
             snprintf(buf, sizeof(buf), "RH  %.1f g/m3", v);
             return buf;

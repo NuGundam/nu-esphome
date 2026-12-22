@@ -379,7 +379,7 @@ function aq(){ const a=D&&D.aq; if(!a) return; $('aqWrap').style.display='';   /
  const l=a.lvl, w=l==null||l<0, e=$('aqLvl'); e.textContent=w?'Warming up':AQN[Math.min(4,l)]; e.style.color=w?'#8b9bb0':AQC[Math.min(4,l)];
  const f=(v,d,u)=>v==null?'—':v.toFixed(d)+(u||'');
  const rows=[['PM2.5',f(a.pm25,1,' µg/m³'),'PM AQI',f(a.pmaqi,0)],['PM1 / PM4 / PM10',f(a.pm1,1)+' / '+f(a.pm4,1)+' / '+f(a.pm10,1),'PM status',a.pmt||''],
-  ['VOC index',f(a.voc,0),'VOC Fast',f(a.vocf,0)],['VOC status',a.voct||'','',''],['Temperature',f(a.tf,1,' °F'),'Feels like',f(a.fl,1,' °F')],
+  ['VOC index',f(a.voc,0),'VOC smoothed',f(a.vocf,0)],['VOC status',a.voct||'','',''],['Temperature',f(a.tf,1,' °F'),'Feels like',f(a.fl,1,' °F')],
   ['Humidity',f(a.rh,0,' %'),'Absolute',f(a.ah,1,' g/m³')],['Dew point',f(a.dew,1,' °F'),'','']];
  const tb=$('aqT'); tb.textContent=''; for(const r of rows){ const tr=document.createElement('tr'); r.forEach((c,i)=>{ const td=document.createElement(i%2?'td':'th'); td.textContent=c; tr.appendChild(td); }); tb.appendChild(tr); }
  const h=$('hvHead'); h.textContent=a.hv||'no data from Home Assistant'; h.style.background=HVC[a.hvk]||'#2a3645'; h.style.color='#fff';

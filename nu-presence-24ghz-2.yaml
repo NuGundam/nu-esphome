@@ -1,5 +1,7 @@
 # =======================================================
-# NU-Presence-24GHz-2  v1.18 - HLK-LD2450 24 GHz multi-target radar on an Apollo MTR-1 (no CO2 add-on)
+# NU-Presence-24GHz-2  v1.19 - HLK-LD2450 24 GHz multi-target radar on an Apollo MTR-1 (no CO2 add-on)
+# v1.19 (2026-12-16): Couch is a rest zone (presence_2450.h v1.8): naps stay occupied, a sleeper seen again is picked up at once,
+#   a seated person survives a restart.
 # v1.18 (2026-11-27): page v1.16 - "Rotate view" buttons turn the room map a quarter turn (radar_web_2450.h).
 # v1.17 (2026-11-23): zone entities named like the page (Couch / Floor / Walkway, substitutions zone1..3_name);
 #   Track <zone> switches, Walkway off by default: only the Couch and Floor are tracked (presence_2450.h v1.7).
@@ -207,6 +209,7 @@ interval:
       - lambda: |-
           presence_zone_holds(id(zsh1).state, id(zsh2).state, id(zsh3).state);
           presence_track_zones(id(trk1).state, id(trk2).state, id(trk3).state);
+          presence_rest_zones(1);   // v1.19: zone 1 = Couch
           auto &c = radar_web_cfg();
           c.zh[0] = id(zsh1); c.zh[1] = id(zsh2); c.zh[2] = id(zsh3);
           c.zname[0] = "${zone1_name}"; c.zname[1] = "${zone2_name}"; c.zname[2] = "${zone3_name}";

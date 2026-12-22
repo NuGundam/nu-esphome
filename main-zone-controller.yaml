@@ -292,6 +292,12 @@ text_sensor:
 # ─────────────────────────────────────────────────────────────
 # SWITCHES  (inverted: switch ON in HA = relay energised = damper closing)
 # ─────────────────────────────────────────────────────────────
+button:
+  # 2026-12-13: erase NVS (settings storage) - it filled up with old keys (ESP_ERR_NVS_NOT_ENOUGH_SPACE)
+  - platform: factory_reset
+    name: "Erase saved settings"
+    entity_category: config
+
 switch:
   - platform: gpio
     id: relay_1
