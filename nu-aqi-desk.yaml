@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.10.0"
+  version: "0.11.0"
   setup_ssid: "Nu-AQI-Setup"
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
@@ -964,6 +964,18 @@ lvgl:
               - label: { align: CENTER, text: "  Back" }
             on_click:
               - lvgl.page.show: main_page
+        - button:
+            x: 252
+            y: 20
+            width: 208
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "What it means >" }
+            on_click:
+              - script.execute: ui_info
+              - lvgl.page.show: info_page
         - label:
             id: d_title
             align: TOP_MID
@@ -1028,6 +1040,51 @@ lvgl:
             text_font: montserrat_18
             text_color: 0xB8C2CF
             text: ""
+
+    # ---------------- what it means (v0.11.0): bands, colours, recommended range, sensor ----------------
+    - id: info_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "\uf053  Back" }
+            on_click:
+              - script.execute: show_detail
+              - lvgl.page.show: detail_page
+        - label: { id: i_title, x: 24, y: 96, text_font: montserrat_28, text: "" }
+        - label: { id: i_now, x: 236, y: 102, width: 220, text_align: RIGHT, text_font: montserrat_22, text: "" }
+        - label: { id: i_what, x: 24, y: 136, width: 432, long_mode: WRAP, text_font: montserrat_16, text_color: 0xB8C2CF, text: "" }
+        - obj:
+            id: i_bar
+            x: 24
+            y: 206
+            width: 432
+            height: 46
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            radius: 0
+            scrollable: false
+        - obj:                          # filled by nudesk::band_list()
+            id: i_list
+            x: 24
+            y: 264
+            width: 432
+            height: 530
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            radius: 0
+            scrollable: false
 
     # ---------------- weather (v0.4.0, Open-Meteo.com) ----------------
     - id: weather_page
@@ -1478,15 +1535,15 @@ lvgl:
             widgets:
               - label: { width: 424, long_mode: WRAP, text_font: montserrat_28, text: "What Nu-AQI watches" }
               - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "The ring shows the worst of four air readings: CO2, particles, VOC and NOx. Tap the ring or a tile for its graph and recommended range. The line under the ring says what to do." }
-              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0x2ECC71, text: "Excellent" }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0x68D391, text: "Excellent" }
               - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Every air reading is in its recommended range." }
-              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0x9BD13A, text: "Good" }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xF0C060, text: "Good" }
               - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Slightly raised. Nothing to do." }
-              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xF4C430, text: "Moderate" }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xF0A050, text: "Moderate" }
               - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Air the room when you can." }
-              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xF39C12, text: "Sensitive" }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE87C6E, text: "Sensitive" }
               - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Unhealthy for sensitive people. Open a window or run a fan." }
-              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xE74C3C, text: "Unhealthy" }
+              - label: { width: 424, long_mode: WRAP, pad_top: 10, text_font: montserrat_22, text_color: 0xC084FC, text: "Unhealthy" }
               - label: { width: 424, long_mode: WRAP, text_font: montserrat_18, text_color: 0xB8C2CF, text: "Ventilate now and look for the source." }
         - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "1 of 3" }
         - button:
@@ -2009,6 +2066,7 @@ interval:
               else if (v == "confirm") { id(ask_reset) = 2; id(ui_confirm).execute(); pg = id(confirm_page)->index; }
               else if (v == "saver") { id(saver_new) = true; id(ui_saver).execute(); pg = id(saver_page)->index; }
               else if (v.size() == 2 && v[0] == 'd' && v[1] >= '0' && v[1] < '0' + nudesk::M_N) { id(shown_metric) = v[1] - '0'; id(show_detail).execute(); }
+              else if (v.size() == 2 && v[0] == 'i' && v[1] >= '0' && v[1] < '0' + nudesk::M_ALL) { id(shown_metric) = v[1] - '0'; id(ui_info).execute(); pg = id(info_page)->index; }
               if (pg >= 0 && id(splash_done)) id(lv).show_page(pg, LV_SCREEN_LOAD_ANIM_NONE, 0);
             }
             else if (k == "bench") {              // test hook: ms to draw one fully scrolled frame of the page on screen
@@ -2476,7 +2534,7 @@ script:
           int mode = id(theme_sel).active_index().value_or(0);    // 0 auto, 1 light, 2 dark
           bool clock_ok = id(sntp_time).now().is_valid() || id(rtc_time).now().is_valid();
           bool light = mode == 1 || (mode == 0 && clock_ok && !id(is_night).state);
-          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(ota_page)->obj, id(guide_page)->obj, id(expert_page)->obj, id(device_page)->obj};
+          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(ota_page)->obj, id(guide_page)->obj, id(expert_page)->obj, id(device_page)->obj, id(info_page)->obj};
           static bool ready = false;
           if (!ready) { for (auto *p : pages) theme_init(p); ready = true; }
           if (light == theme_light()) return;
@@ -2515,7 +2573,7 @@ script:
             fmt_value(b, sizeof(b), m, v[m], un);
             nudesk::set_text(val[m], b);
             int ml = (m == M_PM) ? (isnan(pa) ? -1 : score_pm(pa)) : metric_level(m, v[m]);
-            uint32_t bc = (ml < 0 ? 0x2A3445 : LEVEL_COL[ml]);
+            uint32_t bc = (ml < 0 ? 0x2A3445 : band_col(m, ml));
             lv_obj_set_style_border_color(tile[m], th(bc), 0);
           }
           nudesk::set_text(id(t4u), unit_text(M_TEMP, un));
@@ -2555,6 +2613,7 @@ script:
           id(ui_weather).execute();
           // detail page follows live values while open
           if (id(detail_page)->is_showing()) id(show_detail).execute();
+          if (id(info_page)->is_showing()) id(ui_info).execute();
 
   - id: show_detail
     mode: restart
@@ -2578,10 +2637,9 @@ script:
           else snprintf(b, sizeof(b), "%s", unit_text(m, un));
           nudesk::set_text(id(d_unit), b);
           int ml = (m == M_PM) ? (isnan(id(pm_aqi).state) ? -1 : score_pm(id(pm_aqi).state)) : metric_level(m, cur[m]);
-          nudesk::set_text(id(d_level), ml < 0 ? "" : m >= M_TEMP && m < M_AQ ? comfort_name(m, cur[m]) : LEVEL_NAME[ml]);
-          lv_obj_set_style_text_color(id(d_level), th(ml < 0 ? 0xE6EDF3 : LEVEL_COL[ml]), 0);
-          explain(b, sizeof(b), m, un);
-          nudesk::set_text(id(d_explain), b);
+          nudesk::set_text(id(d_level), ml < 0 ? "" : SCALE[m].s[ml].name);
+          lv_obj_set_style_text_color(id(d_level), th(ml < 0 ? 0xE6EDF3 : band_col(m, ml)), 0);
+          nudesk::set_text(id(d_explain), SCALE[m].what);
           scale_bar(id(d_bar), m, cur[m], un);
           // graph (v0.3.3): x = time, as far back as there is data (up to 24 h); gridlines + scale
           auto &h = history();
@@ -2616,7 +2674,7 @@ script:
             auto Y = [&](float x) { return (float) (PT + (y1 - x) / (y1 - y0) * (H - PT - PB)); };
             float span = (float) ((n - 1) * step);            // minutes from the oldest value to now
             auto X = [&](int i) { return (float) ((W - 1) * (float) i / (float) (n - 1)); };
-            uint32_t col = ml < 0 ? COMFORT_COL : LEVEL_COL[ml];
+            uint32_t col = ml < 0 ? COMFORT_COL : band_col(m, ml);
             // soft fill under the line
             lv_draw_line_dsc_t fl; lv_draw_line_dsc_init(&fl);
             fl.color = th(col); fl.opa = LV_OPA_20; fl.width = 1;
@@ -2651,6 +2709,25 @@ script:
           }
           if (!id(detail_page)->is_showing()) id(go_detail).execute();
 
+  - id: ui_info                        # the "What it means" page of the reading shown on the detail page
+    then:
+      - lambda: |-
+          using namespace nudesk;
+          int m = id(shown_metric);
+          int un = id(units_sel).active_index().value_or(0);
+          float cur[] = {id(sen66_co2).state, id(pm_2_5).state, id(sen66_voc).state,
+                         id(sen66_nox).state, id(sen66_temp).state, id(sen66_humid).state,
+                          abs_hum(id(sen66_temp).state, id(sen66_humid).state), dew_point(id(sen66_temp).state, id(sen66_humid).state),
+                         air_score(id(sen66_co2).state, id(sen66_voc).state, id(sen66_nox).state, id(pm_aqi).state)};
+          char v[16], b[40];
+          int ml = (m == M_PM) ? (isnan(id(pm_aqi).state) ? -1 : score_pm(id(pm_aqi).state)) : metric_level(m, cur[m]);
+          nudesk::set_text(id(i_title), m == M_AH ? "Abs. humidity" : TITLE[m]);
+          fmt_value(v, sizeof(v), m, cur[m], un); snprintf(b, sizeof(b), "%s %s", v, unit_text(m, un));
+          nudesk::set_text(id(i_now), b);
+          lv_obj_set_style_text_color(id(i_now), th(ml < 0 ? 0xE6EDF3 : band_col(m, ml)), 0);
+          nudesk::set_text(id(i_what), SCALE[m].what);
+          scale_bar(id(i_bar), m, cur[m], un, 1);
+          band_list(id(i_list), m, ml, un);
   - id: ui_settings
     then:
       - lambda: |-

@@ -20,14 +20,14 @@ enum { M_CO2 = 0, M_PM = 1, M_VOC = 2, M_NOX = 3, M_TEMP = 4, M_HUM = 5, M_AH = 
 static const char *const LEVEL_NAME[] = {"Excellent", "Good", "Moderate",
                                          "Unhealthy for Sensitive Groups", "Unhealthy", "Very Unhealthy"};
 static const char *const LEVEL_SHORT[] = {"Excellent", "Good", "Moderate", "Sensitive", "Unhealthy", "Very Unhealthy"};
-static const uint32_t LEVEL_COL[] = {0x2ECC71, 0x9BD13A, 0xF4C430, 0xF39C12, 0xE74C3C, 0x9B59B6};
+static const uint32_t LEVEL_COL[] = {0x68D391, 0xF0C060, 0xF0A050, 0xE87C6E, 0xC084FC, 0xC084FC};
 static const uint32_t WARM_COL = 0x3D8BFD;   // warming up / no data
 static const uint32_t COMFORT_COL = 0x5DADE2; // temperature and humidity tiles (no health level)
 
-inline int score_co2(float c) { return (c <= 600) ? 0 : (c <= 1000) ? 1 : (c <= 1500) ? 2 : (c <= 2000) ? 3 : 4; }
+inline int score_co2(float c) { return (c <= 600) ? 0 : (c <= 800) ? 1 : (c <= 1000) ? 2 : (c <= 1400) ? 3 : 4; }
 inline int score_voc(float v) { return (v <= 150) ? 0 : (v <= 250) ? 1 : (v <= 350) ? 2 : (v <= 450) ? 3 : 4; }
-inline int score_nox(float n) { return (n <= 50) ? 0 : (n <= 100) ? 1 : (n <= 200) ? 2 : (n <= 300) ? 3 : 4; }
-inline int score_pm(float a) { return (a <= 50) ? 0 : (a <= 100) ? 1 : (a <= 150) ? 2 : (a <= 200) ? 3 : 4; }
+inline int score_nox(float n) { return (n <= 5) ? 0 : (n <= 10) ? 1 : (n <= 20) ? 2 : (n <= 50) ? 3 : 4; }
+inline int score_pm(float a) { return (a <= 25) ? 0 : (a <= 50) ? 1 : (a <= 100) ? 2 : (a <= 150) ? 3 : 4; }
 
 // -1 = still warming up (same test as NU-AQI-3)
 inline int combined(float co2, float voc, float nox, float pm_aqi) {
@@ -47,34 +47,74 @@ inline float abs_hum(float t, float rh) {              // g/m3
   if (std::isnan(t) || std::isnan(rh) || rh <= 0) return NAN;
   return 216.7f * (rh / 100.0f * 6.112f * expf(17.62f * t / (243.12f + t))) / (273.15f + t);
 }
-// 0 comfortable .. 4 far off; comfort only, the ring's air-quality rating does not use it
-// ---- recommended indoor ranges (v0.6.0): one table for tile colours, the scale bars and the browser page.
-// n edges split lo..hi into n+1 bands; l[] is each band's colour level (0 = recommended). Temperatures in C.
-struct Scale { float lo, hi; int n; float e[7]; int8_t l[8]; };
+// ---- bands, colours and notes (v0.11.0: the same as the house HVAC card). One table for the tiles, the scale
+// bars, the "What it means" page and the browser page. Each band ends at `to`; temperatures in C.
+struct Band { float to; uint32_t col; const char *name, *note; };
+struct Scale { float lo, hi; int n; Band s[7]; const char *what, *rec_f, *rec_c, *sensor; };   // n = edges = bands - 1
 static const Scale SCALE[M_ALL] = {
-  {400, 2500, 4, {600, 1000, 1500, 2000}, {0, 1, 2, 3, 4}},                       // CO2 ppm
-  {0, 150, 4, {9.0f, 35.4f, 55.4f, 125.4f}, {0, 1, 2, 3, 4}},                     // PM2.5 ug/m3 (EPA 2024 AQI steps)
-  {0, 500, 4, {150, 250, 350, 450}, {0, 1, 2, 3, 4}},                             // VOC index
-  {0, 350, 4, {50, 100, 200, 300}, {0, 1, 2, 3, 4}},                              // NOx index
-  {14, 32, 6, {16, 18, 20, 25, 27, 29}, {3, 2, 1, 0, 1, 2, 3}},                   // temperature C
-  {10, 80, 6, {20, 25, 30, 50, 60, 70}, {3, 2, 1, 0, 1, 2, 3}},                   // relative humidity %
-  {2, 20, 7, {3.6f, 4.8f, 5.9f, 11.3f, 13.6f, 15.8f, 18.3f}, {3, 2, 1, 0, 1, 2, 3, 4}},   // absolute humidity g/m3
-  {-8, 24, 7, {-4, 0, 3, 13, 16, 18.5f, 21}, {3, 2, 1, 0, 1, 2, 3, 4}},           // dew point C
-  {0, 100, 4, {20, 40, 60, 80}, {4, 3, 2, 1, 0}},                                 // air score (v0.7.0), 100 = clean
+  {400, 1800, 4, {{600, 0x68D391, "Excellent", "close to outdoor air (about 420)"}, {800, 0xF0C060, "Good", "well ventilated"},
+    {1000, 0xF0A050, "Moderate", "stuffy, needs more fresh air"}, {1400, 0xE87C6E, "Sensitive", "drowsiness, poorer focus"},
+    {1800, 0xC084FC, "Unhealthy", "headaches, ventilate now"}},
+   "Carbon dioxide from breathing. It shows how well the room is ventilated for the people in it.",
+   "Under 800 ppm while the room is in use, under 1000 ppm in a bedroom overnight.", nullptr,
+   "Sensirion SEN66, measured directly. If it reads well above 420 ppm in fresh outdoor air, calibrate it in expert mode."},
+  {0, 80, 4, {{4.5f, 0x68D391, "Excellent", "very clean air"}, {9.0f, 0xF0C060, "Good", "EPA Good"},
+    {35.4f, 0xF0A050, "Moderate", "EPA Moderate"}, {55.4f, 0xE87C6E, "Sensitive", "unhealthy for sensitive groups"},
+    {80, 0xC084FC, "Unhealthy", "EPA Unhealthy, find the source"}},
+   "Fine particles from smoke, cooking, candles, dust and pollen. The rating averages the last hours, like the US EPA index.",
+   "Under 9 ug/m3 on average. WHO guideline: 15 over 24 hours, 5 over a year. Short cooking peaks are normal; run the range hood.", nullptr,
+   "Sensirion SEN66 laser counter, about +/-(5 ug/m3 + 5 %). Fog or very damp air makes it read high."},
+  {0, 500, 4, {{150, 0x68D391, "Excellent", "normal or below normal"}, {250, 0xF0C060, "Good", "some activity (cooking, people)"},
+    {350, 0xF0A050, "Moderate", "noticeable, ventilate"}, {450, 0xE87C6E, "Sensitive", "strong source, find it"},
+    {500, 0xC084FC, "Unhealthy", "ventilate hard"}},
+   "Volatile organic compounds from cooking, cleaning products, people, new furniture and musty mold. 100 is normal for this room.",
+   "Around 100 or below. Above 250, look for a source: cooking, cleaning, new furniture or a musty smell.", nullptr,
+   "An index from 1 to 500, not a concentration. It learns the room over days, so two units can differ in the same air."},
+  {0, 60, 4, {{5, 0x68D391, "Excellent", "baseline, no combustion"}, {10, 0xF0C060, "Good", "faint, such as a stove nearby"},
+    {20, 0xF0A050, "Moderate", "cooking on gas, traffic"}, {50, 0xE87C6E, "Sensitive", "strong source, ventilate"},
+    {60, 0xC084FC, "Unhealthy", "run the hood, find the source"}},
+   "Nitrogen oxides from combustion: gas stove, fireplace, car exhaust, wildfire smoke. 1 is normal; a rise means something is burning.",
+   "It should sit at 1. Run the range hood whenever a gas stove is on.", nullptr,
+   "An index from 1 to 500, not a concentration. It needs about 5 minutes to settle after power-up."},
+  {4.444f, 32.222f, 4, {{15.556f, 0x5AA6E8, "Cold", "too cold to sit in"}, {20.0f, 0x74B9E8, "Cool", "good for sleep"},
+    {24.444f, 0x68D391, "Comfortable", "typical clothing (ASHRAE 55)"}, {26.667f, 0xF0C060, "Warm", "sluggish, poorer sleep"},
+    {32.222f, 0xE8704A, "Hot", "heat stress for some"}},
+   "Air temperature. Comfort also depends on humidity, air movement and clothing.",
+   "68 to 76 \u00B0F by day, 60 to 67 \u00B0F for sleep.", "20 to 24 \u00B0C by day, 16 to 19 \u00B0C for sleep.",
+   "Sensirion SEN66, about +/-0.8 \u00B0F (0.45 \u00B0C). The unit warms itself a little; correct it in expert mode."},
+  {0, 100, 4, {{30, 0x74B9E8, "Dry", "static, dry eyes and skin, viruses last longer"}, {40, 0x90B8D8, "Low", "slightly dry"},
+    {60, 0x68D391, "Ideal", "fewest mites, mold, bacteria, viruses"}, {70, 0xF0C060, "High", "dust mites thrive"},
+    {100, 0xE87C6E, "Very high", "mold and condensation"}},
+   "How full the air is of moisture for its temperature. The same water reads higher in colder air.",
+   "40 to 60 %. In cold weather go lower to keep windows dry: about 35 % at 20 \u00B0F outside, 25 % at 0 \u00B0F.",
+   "40 to 60 %. In cold weather go lower to keep windows dry: about 35 % at -7 \u00B0C outside, 25 % at -18 \u00B0C.",
+   "Sensirion SEN66, about +/-4.5 %."},
+  {4, 16, 4, {{6, 0x5AA6E8, "Very dry", "winter-dry, under 30 % humidity"}, {8.5f, 0x74B9E8, "Dry", "about 30 to 45 % in a warm room"},
+    {10.5f, 0x68D391, "OK", "comfortable"}, {12, 0xF0A050, "Elevated", "damp, start drying the room"},
+    {16, 0xE87C6E, "High", "mold risk on cool surfaces"}},
+   "Grams of water in each cubic metre of air. Unlike humidity it does not change with temperature.",
+   "8.5 to 10.5 g/m3. A window dries the room only when the air outside is at least 1 g/m3 lower.", nullptr,
+   "Calculated from temperature and humidity. A 4.5 % humidity error is about 0.9 g/m3."},
+  {-1.111f, 23.889f, 6, {{4.444f, 0x74B9E8, "Very dry", "static, dry skin"}, {10.0f, 0x90B8D8, "Dry", "crisp"},
+    {12.778f, 0x68D391, "Pleasant", "ideal indoors"}, {15.556f, 0x8FD0A8, "Comfortable", "fine, a little humid"},
+    {18.333f, 0xF0C060, "Muggy", "sticky, mold risk"}, {21.111f, 0xF0A050, "Uncomfortable", "high mold risk"},
+    {23.889f, 0xE87C6E, "Oppressive", "condensation on cool surfaces"}},
+   "The temperature at which this air starts to condense. The best single number for how muggy it feels and for mold risk.",
+   "45 to 55 \u00B0F. Below 55 \u00B0F keeps mold and musty smells away. Surfaces colder than the dew point get wet.",
+   "7 to 13 \u00B0C. Below 13 \u00B0C keeps mold and musty smells away. Surfaces colder than the dew point get wet.",
+   "Calculated from temperature and humidity. A 4.5 % humidity error is about 2.5 \u00B0F (1.4 \u00B0C)."},
+  {0, 100, 4, {{20, 0xC084FC, "Unhealthy", "ventilate now, find the source"}, {40, 0xE87C6E, "Sensitive", "open a window or run a fan"},
+    {60, 0xF0A050, "Moderate", "air the room when you can"}, {80, 0xF0C060, "Good", "slightly raised, nothing to do"},
+    {100, 0x68D391, "Excellent", "clean air"}},
+   "One score from CO2, particles, VOC and NOx. 100 is clean air, and the worst of the four sets it.",
+   "Above 80.", nullptr, "Worked out by the unit from its four air readings."},
 };
-inline int scale_band(int m, float x) { const Scale &s = SCALE[m]; int i = 0; while (i < s.n && x > s.e[i]) i++; return i; }
-inline int scale_level(int m, float x) { return SCALE[m].l[scale_band(m, x)]; }
-inline int score_dp(float d) { return scale_level(M_DP, d); }
-inline int score_ah(float a) { return scale_level(M_AH, a); }
-// words for the comfort readings (temperature, humidity, absolute humidity, dew point)
-inline const char *comfort_name(int m, float x) {
-  const Scale &s = SCALE[m]; int b = scale_band(m, x), g = 0;
-  while (g < s.n && s.l[g] != 0) g++;
-  int l = s.l[b] > 3 ? 3 : s.l[b];
-  if (l == 0) return "Comfortable";
-  static const char *const W[4][3] = {{"A little cool", "Cool", "Cold"}, {"A little warm", "Warm", "Hot"},
-                                      {"A little dry", "Dry", "Very dry"}, {"A little damp", "Damp", "Very damp"}};
-  return W[(m == M_TEMP ? 0 : 2) + (b > g ? 1 : 0)][l - 1];
+inline int scale_band(int m, float x) { const Scale &s = SCALE[m]; int i = 0; while (i < s.n && x > s.s[i].to) i++; return i; }
+inline uint32_t band_col(int m, int b) { return SCALE[m].s[b].col; }
+inline const char *rec_text(int m, int un) { return un && SCALE[m].rec_c ? SCALE[m].rec_c : SCALE[m].rec_f; }
+// how far the dew point is from comfortable (0 .. 4), for the advice line only
+inline int score_dp(float d) {
+  return d < -4 ? 3 : d < 0 ? 2 : d < 3 ? 1 : d <= 13 ? 0 : d <= 16 ? 1 : d <= 18.5f ? 2 : d <= 21 ? 3 : 4;
 }
 
 // which pollutant decides the level (for the line under the ring)
@@ -148,6 +188,8 @@ static const uint32_t THEME[][2] = {
   {0xE6EDF3, 0x17202B}, {0xB8C2CF, 0x3A4553}, {0x8B98A9, 0x566272}, {0x6B7789, 0x647080}, {0x3A4556, 0x7A8696},   // text
   {0x3D8BFD, 0x1F6FE0}, {0x5DADE2, 0x2478AD},                                               // accent, comfort
   {0x2ECC71, 0x178044}, {0x9BD13A, 0x557E0E}, {0xF4C430, 0x8F6800}, {0xF39C12, 0xB05A00}, {0xE74C3C, 0xCB3324}, {0x9B59B6, 0x7E3F98},
+  {0x68D391, 0x1B7F47}, {0xF0C060, 0x8A6500}, {0xF0A050, 0xA85600}, {0xE87C6E, 0xC23B2B}, {0xC084FC, 0x7C3FC4},   // bands (v0.11.0)
+  {0x5AA6E8, 0x1D6DB5}, {0x74B9E8, 0x2473A6}, {0x90B8D8, 0x4A6F8E}, {0x8FD0A8, 0x3B7A55}, {0xE8704A, 0xBF4418},
 };
 inline bool &theme_light() { static bool l = false; return l; }
 inline uint32_t swap_col(uint32_t c, bool light) {
@@ -340,9 +382,9 @@ inline float air_score(float co2, float voc, float nox, float pm_aqi) {
     float a = b ? e[b - 1] : lo, z = b < 4 ? e[b] : hi, f = (x - a) / (z - a);
     return b + (f < 0 ? 0 : f > 1 ? 1 : f);
   };
-  static const float PA[4] = {50, 100, 150, 200};
-  float w = std::max({pos(co2, SCALE[M_CO2].e, 400, 2500), pos(pm_aqi, PA, 0, 300), pos(voc, SCALE[M_VOC].e, 0, 500),
-                      std::isnan(nox) ? 0.0f : pos(nox, SCALE[M_NOX].e, 0, 350)});
+  static const float PA[4] = {25, 50, 100, 150}, CE[4] = {600, 800, 1000, 1400}, VE[4] = {150, 250, 350, 450}, NE[4] = {5, 10, 20, 50};
+  float w = std::max({pos(co2, CE, 400, 2500), pos(pm_aqi, PA, 0, 300), pos(voc, VE, 0, 500),
+                      std::isnan(nox) ? 0.0f : pos(nox, NE, 0, 100)});
   float s = 100 - 20 * w;
   return s < 0 ? 0 : s;
 }
@@ -376,25 +418,11 @@ inline int &bench() { static int b = 0; return b; }   // last scroll test, 0.1 m
 inline Mold &mold() { static Mold m; return m; }
 static const char *const MOLD_NAME[] = {"low", "watch", "high"};
 
-// level of one reading (0 = recommended .. 4), -1 = no data. PM2.5 is rated from its AQI by the caller.
+// which band of SCALE a reading is in, -1 = no data. PM2.5 is rated from its AQI by the caller.
 inline int metric_level(int m, float x) {
   if (std::isnan(x)) return -1;
   if (m <= M_NOX && x <= 0) return -1;
-  return scale_level(m, x);
-}
-// what the reading is + the recommended indoor range, in the chosen temperature unit
-inline void explain(char *b, size_t n, int m, int un) {
-  switch (m) {
-    case M_CO2: snprintf(b, n, "Carbon dioxide from breathing. Recommended indoors: below 1000 ppm. Higher means the room needs fresh air."); break;
-    case M_PM: snprintf(b, n, "Fine particles from cooking, smoke, candles and dust. Recommended: below 9 ug/m3 on average. Short peaks from cooking are normal."); break;
-    case M_VOC: snprintf(b, n, "Smells and chemicals from cleaning sprays, paint and cooking. 100 is normal for this room. Recommended: below 150."); break;
-    case M_NOX: snprintf(b, n, "Combustion gases from gas burners and traffic. 1 is clean air. Recommended: below 50."); break;
-    case M_TEMP: snprintf(b, n, "Room temperature. Recommended indoors: %s.", un ? "20 to 25 \u00B0C" : "68 to 77 \u00B0F"); break;
-    case M_HUM: snprintf(b, n, "Relative humidity. Recommended indoors: 30 to 50 %%. Above 60 %% helps mold grow."); break;
-    case M_AQ: snprintf(b, n, "One score from CO2, particles, VOC and NOx. 100 is clean air, and the worst of the four sets it. Recommended: above 80."); break;
-    case M_AH: snprintf(b, n, "How much water is in the air. Recommended: 6 to 11 g/m3. If it is lower outside, opening a window dries the room."); break;
-    default: snprintf(b, n, "Surfaces colder than this get wet, such as windows in winter. Recommended: %s.", un ? "3 to 13 \u00B0C" : "37 to 55 \u00B0F"); break;
-  }
+  return scale_band(m, x);
 }
 // a number under the scale bar
 inline void fmt_edge(char *b, size_t n, int m, float v, int un) {
@@ -402,26 +430,27 @@ inline void fmt_edge(char *b, size_t n, int m, float v, int un) {
   if (fabsf(v) >= 20 || v == roundf(v)) snprintf(b, n, "%.0f", v); else snprintf(b, n, "%.1f", v);
 }
 // colour bar with the band edges and a marker at the current value; box is 432 x 46
-inline void scale_bar(lv_obj_t *box, int m, float cur, int un) {
-  static int key = -1; static lv_obj_t *mark = nullptr;
+inline void scale_bar(lv_obj_t *box, int m, float cur, int un, int which = 0) {   // which: 0 graph page, 1 meaning page
+  static int keys[2] = {-1, -1}; static lv_obj_t *marks[2] = {nullptr, nullptr};
+  int &key = keys[which]; lv_obj_t *&mark = marks[which];
   const Scale &s = SCALE[m]; const int W = 432;
   auto X = [&](float v) { float f = (v - s.lo) / (s.hi - s.lo); f = f < 0 ? 0 : f > 1 ? 1 : f; return (int) lroundf(f * W); };
   int k = m * 4 + un * 2 + (theme_light() ? 1 : 0);
   if (k != key) {
     key = k; lv_obj_clean(box);
     for (int i = 0; i <= s.n; i++) {
-      int x0 = i == 0 ? 0 : X(s.e[i - 1]) + 1, x1 = i == s.n ? W : X(s.e[i]) - 1;
+      int x0 = i == 0 ? 0 : X(s.s[i - 1].to) + 1, x1 = i == s.n ? W : X(s.s[i].to) - 1;
       lv_obj_t *o = lv_obj_create(box); lv_obj_remove_style_all(o);
       lv_obj_set_pos(o, x0, 6); lv_obj_set_size(o, x1 - x0 < 2 ? 2 : x1 - x0, 12);
-      lv_obj_set_style_bg_color(o, lv_color_hex(LEVEL_COL[s.l[i]]), 0); lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+      lv_obj_set_style_bg_color(o, lv_color_hex(s.s[i].col), 0); lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
       lv_obj_set_style_radius(o, 3, 0);
       if (i == s.n) break;
-      char b[12]; fmt_edge(b, sizeof(b), m, s.e[i], un);
+      char b[12]; fmt_edge(b, sizeof(b), m, s.s[i].to, un);
       lv_obj_t *t = lv_label_create(box);
       lv_obj_set_style_text_font(t, &lv_font_montserrat_14, 0); lv_obj_set_style_text_color(t, th(0x8B98A9), 0);
       lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
       lv_obj_set_width(t, 44); lv_label_set_text(t, b);
-      int tx = X(s.e[i]) - 22; lv_obj_set_pos(t, tx < 0 ? 0 : tx > W - 44 ? W - 44 : tx, 26);
+      int tx = X(s.s[i].to) - 22; lv_obj_set_pos(t, tx < 0 ? 0 : tx > W - 44 ? W - 44 : tx, 26);
     }
     mark = lv_obj_create(box); lv_obj_remove_style_all(mark);
     lv_obj_set_size(mark, 4, 24); lv_obj_set_style_radius(mark, 2, 0);
@@ -431,16 +460,50 @@ inline void scale_bar(lv_obj_t *box, int m, float cur, int un) {
   lv_obj_set_hidden(mark, std::isnan(cur));
   if (!std::isnan(cur)) { int mx = X(cur) - 2; lv_obj_set_pos(mark, mx < 0 ? 0 : mx > W - 4 ? W - 4 : mx, 0); }
 }
-// the same table for the browser page (GET /scale)
+// "What it means" (v0.11.0): one row per band, then the recommended range and a note on the sensor. box is 432 wide
+inline void band_list(lv_obj_t *box, int m, int band, int un) {
+  static int key = -1;
+  int k = ((m * 8 + band + 1) * 2 + un) * 2 + (theme_light() ? 1 : 0);
+  if (k == key) return;
+  key = k; lv_obj_clean(box);
+  const Scale &s = SCALE[m];
+  auto text = [&](int x, int y, int w, const lv_font_t *f, uint32_t c, const char *t) {
+    lv_obj_t *o = lv_label_create(box);
+    lv_obj_set_pos(o, x, y); lv_obj_set_width(o, w); lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_font(o, f, 0); lv_obj_set_style_text_color(o, th(c), 0); lv_label_set_text(o, t);
+    lv_obj_update_layout(o); return (int) lv_obj_get_height(o);
+  };
+  int y = 0; char a[12], b[12], r[28];
+  for (int i = 0; i <= s.n; i++) {
+    if (i) fmt_edge(a, sizeof(a), m, s.s[i - 1].to, un);
+    if (i < s.n) fmt_edge(b, sizeof(b), m, s.s[i].to, un);
+    if (i == 0) snprintf(r, sizeof(r), "< %s", b); else if (i == s.n) snprintf(r, sizeof(r), "%s +", a); else snprintf(r, sizeof(r), "%s-%s", a, b);
+    lv_obj_t *c = lv_obj_create(box); lv_obj_remove_style_all(c);
+    lv_obj_set_pos(c, 0, y + 3); lv_obj_set_size(c, 14, 14); lv_obj_set_style_radius(c, 3, 0);
+    lv_obj_set_style_bg_color(c, lv_color_hex(s.s[i].col), 0); lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    text(22, y, 142, &lv_font_montserrat_18, s.s[i].col, s.s[i].name);
+    text(166, y, 96, &lv_font_montserrat_18, i == band ? 0xE6EDF3 : 0x8B98A9, r);
+    int h = text(264, y + 1, 168, &lv_font_montserrat_16, i == band ? 0xE6EDF3 : 0x8B98A9, s.s[i].note);
+    y += (h < 22 ? 22 : h) + 10;
+  }
+  y += 6;
+  y += text(0, y, 432, &lv_font_montserrat_14, 0x8B98A9, "RECOMMENDED") + 2;
+  y += text(0, y, 432, &lv_font_montserrat_18, 0xE6EDF3, rec_text(m, un)) + 14;
+  y += text(0, y, 432, &lv_font_montserrat_14, 0x8B98A9, "SENSOR") + 2;
+  text(0, y, 432, &lv_font_montserrat_18, 0xB8C2CF, s.sensor);
+}
+// the same table for the browser page (GET /scale): b = [end, dark colour, light colour, name, note]
 inline std::string scale_json() {
-  std::string s = "["; char b[24];
+  std::string s = "["; char b[64];
+  auto q = [&](const char *t) { s += '"'; s += t; s += '"'; };       // the texts hold no quotes or backslashes
   for (int m = 0; m < M_ALL; m++) {
     const Scale &c = SCALE[m];
-    snprintf(b, sizeof(b), "%s{\"lo\":%g,\"hi\":%g", m ? "," : "", c.lo, c.hi); s += b;
-    s += ",\"e\":[";
-    for (int i = 0; i < c.n; i++) { snprintf(b, sizeof(b), "%s%g", i ? "," : "", c.e[i]); s += b; }
-    s += "],\"l\":[";
-    for (int i = 0; i <= c.n; i++) { snprintf(b, sizeof(b), "%s%d", i ? "," : "", c.l[i]); s += b; }
+    snprintf(b, sizeof(b), "%s{\"lo\":%g,\"hi\":%g,\"w\":", m ? "," : "", c.lo, c.hi); s += b;
+    q(c.what); s += ",\"r\":["; q(rec_text(m, 0)); s += ','; q(rec_text(m, 1)); s += "],\"sn\":"; q(c.sensor); s += ",\"b\":[";
+    for (int i = 0; i <= c.n; i++) {
+      snprintf(b, sizeof(b), "%s[%g,%u,%u,", i ? "," : "", c.s[i].to, (unsigned) c.s[i].col, (unsigned) swap_col(c.s[i].col, true)); s += b;
+      q(c.s[i].name); s += ','; q(c.s[i].note); s += ']';
+    }
     s += "]}";
   }
   return s + "]";

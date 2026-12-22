@@ -36,8 +36,11 @@ h2{font-size:16px;font-weight:600;margin:0 0 8px}
 .chk{display:flex;gap:16px;flex-wrap:wrap}.chk input{margin-right:6px}
 #rc{background:var(--bg);border:1px solid #E74C3C;border-radius:10px;padding:12px;margin-top:8px}
 #guide h3{font-size:15px;margin:14px 0 2px}#guide p{margin:0;color:var(--mut);font-size:14px}
-:root{--l0:#2ECC71;--l1:#9BD13A;--l2:#F4C430;--l3:#F39C12;--l4:#E74C3C}.light{--l0:#178044;--l1:#557E0E;--l2:#8F6800;--l3:#B05A00;--l4:#CB3324}
+:root{--l0:#68D391;--l1:#F0C060;--l2:#F0A050;--l3:#E87C6E;--l4:#C084FC}.light{--l0:#1B7F47;--l1:#8A6500;--l2:#A85600;--l3:#C23B2B;--l4:#7C3FC4}
 #xp input{background:var(--bg);color:var(--txt);border:1px solid var(--g1);border-radius:8px;padding:8px;width:110px;font:inherit}
+#scl{margin-top:12px}.bd{display:grid;grid-template-columns:14px 116px 90px 1fr;gap:10px;align-items:baseline;padding:3px 0;font-size:14px;color:var(--mut)}.bd i{width:14px;height:14px;border-radius:3px;align-self:center}.bd b{font-weight:600}.bd em{font-style:normal}.bd.on{color:var(--txt);font-weight:600}
+#scl h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:12px 0 2px}#scl p{margin:0;font-size:14px}
+@media(max-width:560px){.bd{grid-template-columns:14px 116px 1fr;gap:0 10px;padding:5px 0}.bd em{grid-column:2/4}}
 #gnote,#gexp{color:var(--mut);font-size:13px}
 .row{display:grid;grid-template-columns:170px 1fr;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
 .row:first-of-type{border-top:0}
@@ -63,7 +66,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div><div id="why">Readings in a minute</div><div class="tiles" id="tiles" style="margin-top:14px"></div><div id="mold" class="info" style="margin-top:10px"></div></div>
 </div>
 <section><div class="gh"><h2 id="gt">CO2</h2><span id="gnote"></span></div>
-<div id="gbox"><svg id="gsvg" viewBox="0 0 800 200" preserveAspectRatio="none"></svg><div id="glab"></div></div><div id="gexp"></div><div id="scb"></div><div id="scn"></div></section>
+<div id="gbox"><svg id="gsvg" viewBox="0 0 800 200" preserveAspectRatio="none"></svg><div id="glab"></div></div><div id="gexp"></div><div id="scb"></div><div id="scn"></div><div id="scl"></div></section>
 <section><div class="gh"><h2 id="wt">Weather</h2><span class="info" id="wa"></span></div>
 <div id="wn"></div><div id="wd"></div>
 <div class="srch"><input id="wq" type="text" placeholder="City or ZIP code" autocomplete="off" aria-label="City or ZIP code"><button id="wb">Find</button><button id="wf">Remove</button></div>
@@ -101,21 +104,12 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 </main>
 <script>
 const hx=a=>a.map(c=>'#'+c.toString(16).padStart(6,'0'));
-const COLD=hx([0x2ECC71,0x9BD13A,0xF4C430,0xF39C12,0xE74C3C,0x9B59B6]),COLL=hx([0x178044,0x557E0E,0x8F6800,0xB05A00,0xCB3324,0x7E3F98]);
+const COLD=hx([0x68D391,0xF0C060,0xF0A050,0xE87C6E,0xC084FC,0xC084FC]),COLL=hx([0x1B7F47,0x8A6500,0xA85600,0xC23B2B,0x7C3FC4,0x7C3FC4]);
 let COL=COLD;const FILL=COLD;
 function theme(l){document.documentElement.classList.toggle('light',l);COL=l?COLL:COLD;WARM=l?'#1F6FE0':'#3D8BFD';CMF=l?'#2478AD':'#5DADE2';try{localStorage.l=l?1:0}catch(e){}}
 let WARM,CMF;try{theme(localStorage.l==1)}catch(e){theme(false)}
 const NAMES=['Excellent','Good','Moderate','Sensitive','Unhealthy','Very unhealthy'];
 const M=[['CO2','ppm',0],['PM2.5','µg/m³',1],['VOC','index',0],['NOx','index',0],['Temperature','',1],['Humidity','%',0],['Abs. humidity','g/m³',1],['Dew point','',1],['Air quality','of 100',0]];
-function EXP(i){const c=S&&S.un==1;return ['Carbon dioxide from breathing. Recommended indoors: below 1000 ppm. Higher means the room needs fresh air.',
-'Fine particles from cooking, candles, smoke and dust. Recommended: below 9 µg/m³ on average. Short peaks from cooking are normal.',
-'Smells and chemicals from cleaning sprays, paint and cooking. 100 is normal for this room. Recommended: below 150.',
-'Combustion gases from gas stoves and traffic. 1 is clean air. Recommended: below 50.',
-'Room temperature. Recommended indoors: '+(c?'20 to 25 °C':'68 to 77 °F')+'.',
-'Relative humidity. Recommended indoors: 30 to 50 %. Above 60 % helps mold grow.',
-'How much water is in the air. Recommended: 6 to 11 g/m³. If it is lower outside, opening a window dries the room.',
-'Surfaces colder than this get wet, such as windows in winter. Recommended: '+(c?'3 to 13 °C':'37 to 55 °F')+'.',
-'One score from CO2, particles, VOC and NOx. 100 is clean air, and the worst of the four sets it. Recommended: above 80.'][i]}
 const MOLD=['low','watch','high'];
 const HRS=[[21,7],[22,7],[23,7],[22,6],[23,8]],p2=n=>(n<10?'0':'')+n;
 let S=null,H=null,SC=null,sel=0,busy={};
@@ -134,7 +128,7 @@ $('arc').setAttribute('stroke',l<0?WARM:FILL[l]);$('arc').setAttribute('stroke-d
 $('lvl').textContent=l<0?'Warming up':NAMES[l];$('lvl').style.color=c;
 $('why').textContent=S.why;$('clk').textContent=S.t?(S.t+' · '+S.d):'Clock not set yet';
 [...tiles.children].forEach((b,i)=>{b.children[0].textContent=M[i][0];b.children[1].textContent=fmt(i,shown(i,S.m[i]));
-b.children[2].textContent=unit(i);const ml=S.ml[i];b.style.borderColor=ml>=0?FILL[ml]:'';b.classList.toggle('sel',i==sel)});
+b.children[2].textContent=unit(i);const ml=S.ml[i];b.style.borderColor=BC(i,ml);b.classList.toggle('sel',i==sel)});
 const st=S.s;
 if(st.clock!==HRS.k){HRS.k=st.clock;[...$('s_hours').options].forEach((o,i)=>{const h=HRS[i];o.textContent=st.clock==1?p2(h[0])+':00-'+p2(h[1])+':00':(h[0]-12)+' PM - '+h[1]+' AM'})}
 if(!busy.sv)document.querySelectorAll('[data-b]').forEach(c=>{c.checked=!!(st.sv&c.dataset.b)});
@@ -142,7 +136,7 @@ if(!busy.sv)document.querySelectorAll('[data-b]').forEach(c=>{c.checked=!!(st.sv
 [['s_day',st.day],['s_nb',st.nightb]].forEach(([id,v])=>{if(!busy[id]){$(id).value=v;$(id+'_o').textContent=Math.round(v)+' %'}});
 $('s_now').textContent=S.br==null?'--':S.br<1?'Off, tap the screen to wake it':S.br+' %'+(S.bn?' (night)':'');
 $('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+' · up '+Math.floor(S.up/3600)+' h';
-if(S.mold){$('mold').textContent='Mold watch: '+MOLD[S.mold[0]]+' · damp for '+S.mold[1]+' h in the last day';$('mold').style.color=S.mold[0]?COL[S.mold[0]*2]:''}
+if(S.mold){$('mold').textContent='Mold watch: '+MOLD[S.mold[0]]+' · damp for '+S.mold[1]+' h in the last day';$('mold').style.color=S.mold[0]?COL[S.mold[0]+1]:''}
 if(S.x)XK.forEach((k,i)=>{const e=$('x'+i);if(document.activeElement!==e&&!busy['x'+i])e.value=i==0&&S.un==0?(S.x[0]*1.8).toFixed(1):S.x[i]});
 $('xtu').textContent=S.un==1?'°C':'°F';
 wx();graph();
@@ -184,18 +178,31 @@ document.querySelector('main').innerHTML='<div class="logo">Nu-AQI</div><section
 $('rw').onclick=()=>ask('wifi');$('ra').onclick=()=>ask('all');$('ry').onclick=rst;$('rn').onclick=()=>{RV=null;$('rc').hidden=true};
 document.querySelectorAll('[data-b]').forEach(c=>c.onchange=()=>{busy.sv=1;let m=0;document.querySelectorAll('[data-b]').forEach(x=>{if(x.checked)m|=+x.dataset.b});setk('sv',m);setTimeout(()=>{busy.sv=0;poll()},600)});
 function edge(i,v){v=shown(i,v);return Math.abs(v)>=20||v==Math.round(v)?Math.round(v):v.toFixed(1)}
+const U=t=>t.replace(/ug\/m3/g,'µg/m³').replace(/g\/m3/g,'g/m³').replace(/\+\/-/g,'±');
+function BC(i,k){return SC&&SC[i]&&k>=0&&SC[i].b[k]?hx([SC[i].b[k][1]])[0]:''}
+let BK='';
+function bands(s){                                  // name, range and meaning of each colour
+const li=document.documentElement.classList.contains('light'),k=S?S.ml[sel]:-1,key=[sel,k,S&&S.un,li].join();if(key==BK)return;BK=key;
+const box=$('scl');box.textContent='';
+const el=(t,c,p)=>{const e=document.createElement(t);if(c!=null)e.textContent=c;(p||box).appendChild(e);return e};
+s.b.forEach((q,i)=>{const r=el('div');r.className='bd'+(i==k?' on':'');el('i',null,r).style.background=hx([q[1]])[0];
+el('b',q[3],r).style.color=hx([q[li?2:1]])[0];const a=i&&edge(sel,s.b[i-1][0]),z=edge(sel,q[0]);
+el('span',i==0?'< '+z:i==s.b.length-1?'≥ '+a:a+'–'+z,r);el('em',q[4],r)});
+[['Recommended',s.r[S&&S.un==1?1:0]],['Sensor',s.sn]].forEach(x=>{el('h3',x[0]);el('p',U(x[1]))});
+}
 function scale(){
 const b=$('scb'),nb=$('scn');b.textContent='';nb.textContent='';if(!SC||!SC[sel])return;
 const s=SC[sel],P=v=>Math.max(0,Math.min(100,(v-s.lo)/(s.hi-s.lo)*100));
-s.l.forEach((l,i)=>{const a=i?P(s.e[i-1]):0,z=i<s.e.length?P(s.e[i]):100,d=document.createElement('i');
-d.style.cssText='left:'+a+'%;width:calc('+(z-a)+'% - 2px);background:'+FILL[l];b.appendChild(d);
-if(i<s.e.length){const t=document.createElement('span');t.style.left=z+'%';t.textContent=edge(sel,s.e[i]);nb.appendChild(t)}});
+s.b.forEach((q,i)=>{const a=i?P(s.b[i-1][0]):0,last=i==s.b.length-1,z=last?100:P(q[0]),d=document.createElement('i');
+d.style.cssText='left:'+a+'%;width:calc('+(z-a)+'% - 2px);background:'+hx([q[1]])[0];b.appendChild(d);
+if(!last){const t=document.createElement('span');t.style.left=z+'%';t.textContent=edge(sel,q[0]);nb.appendChild(t)}});
 const cur=S?S.m[sel]:null;if(cur!=null){const m=document.createElement('b');m.style.left=P(cur)+'%';b.appendChild(m)}
+bands(s);
 }
 $('wb').onclick=find;$('wq').onkeydown=e=>{if(e.key=='Enter')find()};$('wf').onclick=()=>{setk('loc','');setTimeout(poll,2500)};
 function span(min){return min<90?Math.round(min)+' min':Math.round(min/60)+' h'}
 function graph(){
-const g=$('gsvg');let ex=EXP(sel);
+const g=$('gsvg');let ex=SC&&SC[sel]?U(SC[sel].w):'';
 if(sel==4&&S&&S.fl!=null)ex='Feels like '+shown(4,S.fl).toFixed(1)+' '+unit(4)+' at this humidity. '+ex;
 if(sel==5&&S&&S.mold)ex='Mold watch: '+MOLD[S.mold[0]]+', damp for '+S.mold[1]+' h in the last day. '+ex;
 $('gexp').textContent=ex;scale();
@@ -214,7 +221,7 @@ let d='',pen=false,a='',first=null,lastX=0;
 pts.forEach((x,i)=>{if(x==null){if(pen&&first!=null)a+='L'+lastX.toFixed(1)+' 200 L'+first+' 200 Z ';pen=false;first=null;return}
 const px=X(i).toFixed(1),py=Y(x).toFixed(1);d+=(pen?'L':'M')+px+' '+py+' ';a+=(pen?'L':'M')+px+' '+py+' ';if(!pen)first=px;lastX=X(i);pen=true});
 if(pen&&first!=null)a+='L'+lastX.toFixed(1)+' 200 L'+first+' 200 Z';
-const col=S&&S.ml[sel]>=0?FILL[S.ml[sel]]:CMF;
+const col=S&&BC(sel,S.ml[sel])||CMF;
 let grid='';for(let k=0;k<3;k++){const y=14+k*86;grid+='<line x1="0" x2="800" y1="'+y+'" y2="'+y+'" style="stroke:var(--g1)"/>'}
 for(let k=1;k<4;k++){const x=200*k;grid+='<line y1="0" y2="200" x1="'+x+'" x2="'+x+'" style="stroke:var(--g2)"/>'}
 const lab=(y,t,right)=>'<span style="top:'+(y*1.1).toFixed(0)+'px;'+(right?'right:6px':'left:6px')+'">'+t+'</span>';
@@ -225,7 +232,7 @@ $('glab').innerHTML=lab(Math.max(2,Y(hi)-16),fmt(sel,hi))+(fmt(sel,lo)==fmt(sel,
 $('gnote').textContent='low '+fmt(sel,lo)+', high '+fmt(sel,hi)+' '+unit(sel);
 }
 async function poll(){
-try{const r=await fetch('/state',{cache:'no-store'});S=await r.json();S.m[8]=S.aq;S.ml[8]=S.lvl;$('off').style.display='none';draw()}
+try{const r=await fetch('/state',{cache:'no-store'});S=await r.json();S.m[8]=S.aq;S.ml[8]=S.lvl<0?-1:4-S.lvl;$('off').style.display='none';draw()}
 catch(e){$('off').style.display='block'}
 }
 async function hist(){try{const r=await fetch('/history',{cache:'no-store'});H=await r.json();graph()}catch(e){}}

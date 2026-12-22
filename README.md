@@ -149,6 +149,10 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
 - **Update page** (v0.9.1): `/firmware` on the unit installs a new version from a file, with no
   ESPHome needed. It takes the build's `firmware.ota.bin` and checks that the file is for this unit
   before sending it. There is no password, so anyone on the same network can use it.
+- **What it means** (v0.11.0): every reading has a colour bar and a list of its bands with range and
+  meaning, the recommended level and a note on the sensor, on the screen and on the web page. One
+  table in `nu_desk.h` feeds both. The CO2, PM2.5 and NOx limits are stricter than before: CO2 is
+  Moderate from 800 ppm, PM2.5 from 9 ug/m3 and NOx from an index of 10.
 - Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.
