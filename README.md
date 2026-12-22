@@ -53,6 +53,8 @@ heating and cooling only where it's needed.
 - **Failsafe:** if Home Assistant is gone for 30 minutes, the zone dampers open and fresh air
   closes, so the system keeps working on its own.
 - The 15 valve blocks are generated. The Python generator is in a comment at the bottom of the file.
+- An `Erase saved settings` button clears the settings storage. It filled up with old keys once, and
+  nothing new could be saved until it was erased.
 
 ### nu-esp32-s3-1 (fresh-air-aqi)
 
@@ -273,6 +275,10 @@ they have to move.**
 - A track lost while still means they faded out, so it's held for `Still hold`.
 - Each person has their own track, so someone leaving doesn't clear someone sitting down.
 - Tracks survive a restart or flash. A silent radar reads as an empty room instead of a stuck one.
+- **Rest zones** (v1.19, `presence_2450.h` v1.8): a zone can be marked as a couch or bed. Someone
+  who goes still within 0.7 m of it gets that zone's `Still hold`, so a nap stays occupied. When
+  the hold runs out without anyone walking away, the seat is remembered, and a target seen there
+  again counts at once with no lock-on travel. Here the Couch zone is one.
 - `Zone 1-3` rectangles or polygons (up to 8 corners), drawn on the page or typed into Home Assistant,
   each with its own `Still hold`. Here: Couch, Floor and Walkway, with a TV Loft activities card
   that sets the holds in one tap.
@@ -301,6 +307,9 @@ logic, shared through [`common/ld2450-presence.yaml`](common/ld2450-presence.yam
   venting for humidity, VOC or PM). It reads one Home Assistant sensor (substitution `hvac_entity`): the state
   is the headline, and the attributes `kind` (heat, cool, free, vent, purge, fan, closed, idle), `sub` and
   `detail` give the tile colour, the second line and the detail lines.
+- **One live snapshot** (v0.20): the tiles, the detail page, the level, the LED and the web page all
+  read the same values, taken at every 5-second reading. Before, some showed the smoothed copies
+  meant for Home Assistant and ran up to 50 seconds behind the tiles. The Home Assistant values are unchanged.
 - Tap any tile for a detail page with all of that reading's numbers. Tap again or wait 30 seconds to go
   back. A tap on a dark screen only wakes it.
 - Touch sets itself up: the first touch after flashing shows a dot, and one tap on it picks the right touch
