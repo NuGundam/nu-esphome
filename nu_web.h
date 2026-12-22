@@ -2,11 +2,14 @@
 //   GET  /         the page (nu_web_page.h)
 //   GET  /state    live readings + settings, JSON (built in the main loop every 2 s)
 //   GET  /history  24 h of 15-min averages per metric, JSON (built every minute)
+//   GET  /firmware the update page; it sends the file to ESPHome's own POST /update
+//   While the setup hotspot is open every other GET gets the Wi-Fi set-up page (web/setup.html).
 //   POST /set?k=<key>&v=<value>   change a setting; applied in the main loop
 // The web server runs in its own task, so it never touches entities or LVGL: it only copies
 // strings built by the main loop, and queues setting changes for the main loop to apply.
 #pragma once
 #include <array>
+#include <atomic>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -27,6 +30,9 @@ struct Shared {
   std::string state = "{}";
   std::string hist = "{}";
   std::string scale = "[]";                             // recommended ranges, set once
+  std::string version;                                  // set once at boot
+  std::atomic<int> join{0};                             // Wi-Fi set-up: 0 nothing sent, 1 joining, 2 failed, 3 connected
+  std::atomic<uint32_t> join_at{0};
   const uint8_t *fb = nullptr; size_t fb_len = 0;       // the screen's frame buffer, for GET /shot
   std::deque<std::pair<std::string, std::string>> q;   // pending setting changes
 };
@@ -47,15 +53,32 @@ class Handler : public AsyncWebHandler {
   bool canHandle(AsyncWebServerRequest *req) const override {
 #ifdef USE_CAPTIVE_PORTAL
     if (captive_portal::global_captive_portal != nullptr && captive_portal::global_captive_portal->is_active())
-      return false;                       // Wi-Fi setup hotspot: the portal answers everything
+      return req->method() == HTTP_GET;   // set-up hotspot: we are ahead of ESPHome's portal in the handler list
 #endif
     std::array<char, AsyncWebServerRequest::URL_BUF_SIZE> b;
     StringRef u = req->url_to(b);
-    return u == "/" || u == "/state" || u == "/history" || u == "/set" || u == "/scale" || u == "/shot";
+    return u == "/" || u == "/state" || u == "/history" || u == "/set" || u == "/scale" || u == "/shot" ||
+           u == "/firmware" || u == "/fw-version" || u == "/setup" || u == "/setup-state";
   }
   void handleRequest(AsyncWebServerRequest *req) override {
     std::array<char, AsyncWebServerRequest::URL_BUF_SIZE> b;
     StringRef u = req->url_to(b);
+    if (u == "/firmware") { page_(req, FIRMWARE, sizeof(FIRMWARE) - 1); return; }
+    if (u == "/fw-version") { req->send(200, "text/plain", sh().version.c_str()); return; }
+    if (u == "/setup-state") {
+      char j[16]; snprintf(j, sizeof(j), "{\"st\":%d}", sh().join.load());
+      req->send(200, "application/json", j); return;
+    }
+    if (u == "/setup") { page_(req, SETUP, sizeof(SETUP) - 1); return; }      // to look at it without the hotspot
+#ifdef USE_CAPTIVE_PORTAL
+    auto *cp = captive_portal::global_captive_portal;
+    if (cp != nullptr && cp->is_active()) {
+      if (u == "/config.json") { cp->handle_config(req); return; }
+      if (u == "/wifisave") { sh().join_at = millis(); sh().join = 1; cp->handle_wifisave(req); return; }
+      page_(req, SETUP, sizeof(SETUP) - 1);    // also the address phones ask for to find a set-up page, so it opens by itself
+      return;
+    }
+#endif
     if (u == "/") {
       auto *r = req->beginResponse(200, "text/html", (const uint8_t *) PAGE, sizeof(PAGE) - 1);
       r->addHeader("Cache-Control", "no-cache");
@@ -82,6 +105,13 @@ class Handler : public AsyncWebHandler {
     std::string body;
     { std::lock_guard<std::mutex> l(sh().mu); body = (u == "/state") ? sh().state : (u == "/scale") ? sh().scale : sh().hist; }
     auto *r = req->beginResponse(200, "application/json", body);
+    r->addHeader("Cache-Control", "no-store");
+    req->send(r);
+  }
+
+ private:
+  static void page_(AsyncWebServerRequest *req, const char *p, size_t n) {
+    auto *r = req->beginResponse(200, "text/html", (const uint8_t *) p, n);
     r->addHeader("Cache-Control", "no-store");
     req->send(r);
   }

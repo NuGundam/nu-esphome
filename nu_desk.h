@@ -390,7 +390,7 @@ inline void explain(char *b, size_t n, int m, int un) {
     case M_VOC: snprintf(b, n, "Smells and chemicals from cleaning sprays, paint and cooking. 100 is normal for this room. Recommended: below 150."); break;
     case M_NOX: snprintf(b, n, "Combustion gases from gas burners and traffic. 1 is clean air. Recommended: below 50."); break;
     case M_TEMP: snprintf(b, n, "Room temperature. Recommended indoors: %s.", un ? "20 to 25 \u00B0C" : "68 to 77 \u00B0F"); break;
-    case M_HUM: snprintf(b, n, "Relative humidity. Recommended indoors: 30 to 50 %%. Above 60 %% helps mould grow."); break;
+    case M_HUM: snprintf(b, n, "Relative humidity. Recommended indoors: 30 to 50 %%. Above 60 %% helps mold grow."); break;
     case M_AQ: snprintf(b, n, "One score from CO2, particles, VOC and NOx. 100 is clean air, and the worst of the four sets it. Recommended: above 80."); break;
     case M_AH: snprintf(b, n, "How much water is in the air. Recommended: 6 to 11 g/m3. If it is lower outside, opening a window dries the room."); break;
     default: snprintf(b, n, "Surfaces colder than this get wet, such as windows in winter. Recommended: %s.", un ? "3 to 13 \u00B0C" : "37 to 55 \u00B0F"); break;

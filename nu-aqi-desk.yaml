@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.8.0"
+  version: "0.9.1"
   setup_ssid: "Nu-AQI-Setup"
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
@@ -69,6 +69,10 @@ esphome:
       then:
         - script.execute: apply_brightness
         - lambda: |-
+            // the update page looks for this text in a file before it sends it
+            static const char FW_MARK[] = "NUAQI-DESK-FW:${version};";
+            ESP_LOGI("fw", "%s", FW_MARK);
+            nuweb::sh().version = "${version}";
             nuweb::begin();
             nuwx::setup();
             { std::lock_guard<std::mutex> l(nuweb::sh().mu); nuweb::sh().scale = nudesk::scale_json(); }
@@ -130,7 +134,27 @@ api:
   reboot_timeout: 0s               # stand-alone: never reboot for "no Home Assistant connected"
 
 ota:
+  # captive_portal always brings in ESPHome's POST /update (v0.9.0: used by our /firmware page)
   - platform: esphome
+    on_begin:
+      - script.execute: { id: ui_ota, phase: 0, pct: 0 }
+    on_progress:
+      - script.execute: { id: ui_ota, phase: 1, pct: !lambda 'return x;' }
+    on_end:
+      - script.execute: { id: ui_ota, phase: 2, pct: 100 }
+    on_error:
+      - script.execute: { id: ui_ota, phase: 3, pct: 0 }
+  - platform: web_server
+    on_begin:
+      - script.execute: { id: ui_ota, phase: 0, pct: 0 }
+    on_progress:
+      - script.execute: { id: ui_ota, phase: 1, pct: !lambda 'return x;' }
+    on_end:
+      - script.execute: { id: ui_ota, phase: 2, pct: 100 }
+    on_abort:
+      - script.execute: { id: ui_ota, phase: 3, pct: 0 }
+    on_error:
+      - script.execute: { id: ui_ota, phase: 3, pct: 0 }
 
 wifi:
   enable_on_boot: false          # v0.3.2: started late in on_boot (the hotspot crashed when it started during setup)
@@ -205,6 +229,13 @@ globals:
     type: int
     restore_value: yes
     initial_value: '7'
+  - id: wifi_offered          # v0.9.0: the first start shows the Wi-Fi page once
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+  - id: wifi_demo             # test hook: show the offline text of the Wi-Fi page while connected
+    type: bool
+    initial_value: 'false'
   - id: saver_new
     type: bool
     initial_value: 'false'
@@ -653,7 +684,7 @@ lvgl:
       then:
         - if:
             condition:
-              lambda: 'return id(is_night).state && id(night_mode).active_index().value_or(0) == 1 && id(splash_done);'
+              lambda: 'return id(is_night).state && id(night_mode).active_index().value_or(0) == 1 && id(splash_done) && !id(ota_page)->is_showing() && !(id(wifi_page)->is_showing() && !wifi::global_wifi_component->is_connected());'
             then:
               - light.turn_off: backlight
               - lvgl.pause:
@@ -662,7 +693,7 @@ lvgl:
       then:
         - if:
             condition:
-              lambda: 'return id(splash_done) && !id(saver_page)->is_showing();'
+              lambda: 'return id(splash_done) && !id(saver_page)->is_showing() && !id(ota_page)->is_showing() && !(id(wifi_page)->is_showing() && !wifi::global_wifi_component->is_connected());'
             then:
               - lvgl.page.show: main_page     # detail / settings close themselves
   on_resume:
@@ -1818,6 +1849,17 @@ lvgl:
                     - label: { id: sv_lvl, text_font: montserrat_32, text_color: 0xC9D1D9, text: "" }
                     - label: { id: sv_why, width: 340, long_mode: WRAP, text_font: montserrat_18, text_color: 0x7D8794, text: "" }
 
+    # ---------------- firmware update (v0.9.0) ----------------
+    - id: ota_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - label: { id: o_title, x: 28, y: 280, width: 424, long_mode: WRAP, text_align: CENTER, text_font: montserrat_28, text: "Installing update" }
+        - bar: { id: o_bar, align: TOP_MID, y: 350, width: 360, height: 16, min_value: 0, max_value: 100, value: 0 }
+        - label: { id: o_text, x: 28, y: 400, width: 424, long_mode: WRAP, text_align: CENTER, text_font: montserrat_20, text_color: 0xB8C2CF, text: "Keep the unit plugged in." }
+
     # ---------------- Wi-Fi ----------------
     - id: wifi_page
       bg_color: 0x0B0F17          # v0.3.3: dark page (the theme only reached the widgets)
@@ -1834,6 +1876,7 @@ lvgl:
             widgets:
               - label: { align: CENTER, text: "  Back" }
             on_click:
+              - lambda: 'id(wifi_offered) = true; id(wifi_demo) = false;'
               - lvgl.page.show: main_page
         - label: { x: 28, y: 110, text_font: montserrat_28, text: "Wi-Fi (optional)" }
         - label:
@@ -1848,7 +1891,7 @@ lvgl:
         - label:
             id: w_state
             x: 28
-            y: 222
+            y: 200
             width: 424
             long_mode: WRAP
             text_font: montserrat_20
@@ -1856,8 +1899,8 @@ lvgl:
         - qrcode:
             id: w_qr
             align: TOP_MID
-            y: 310
-            size: 230
+            y: 258
+            size: 220
             border_width: 10            # v0.3.4: white edge, some cameras need it on a dark page
             border_color: 0xFFFFFF
             light_color: 0xFFFFFF
@@ -1866,12 +1909,12 @@ lvgl:
         - label:
             id: w_steps
             x: 28
-            y: 560
+            y: 512
             width: 424
             long_mode: WRAP
             text_font: montserrat_18
             text_color: 0xB8C2CF
-            text: "1. Scan with your phone camera to join ${setup_ssid} (password ${setup_password}).\n2. A page opens: pick your Wi-Fi and type its password.\n3. Done. The screen works the same without Wi-Fi."
+            text: "1. Scan the code with your phone camera and tap Join. Or pick ${setup_ssid} in the phone's Wi-Fi list, password ${setup_password}.\n2. A set-up page opens by itself. If not, open 192.168.4.1 in the browser.\n3. Pick your Wi-Fi, type its password, tap Connect.\n4. A new code appears here. Scan it to open the readings.\nNo Wi-Fi? Press Back. The readings work without it."
 
 # -------------------------------------------------------
 # LOGIC
@@ -1911,7 +1954,8 @@ interval:
               int pg = -1;
               if (v == "main") pg = id(main_page)->index;
               else if (v == "settings") { id(ui_settings).execute(); pg = id(settings_page)->index; }
-              else if (v == "wifi") pg = id(wifi_page)->index;
+              else if (v == "wifi" || v == "wifiap") { id(wifi_demo) = v == "wifiap"; id(ui_wifi).execute(); pg = id(wifi_page)->index; }
+              else if (v == "ota") pg = id(ota_page)->index;
               else if (v == "guide") pg = id(guide_page)->index;
               else if (v == "guide2") pg = id(guide2_page)->index;
               else if (v == "guide3") pg = id(guide3_page)->index;
@@ -2019,7 +2063,9 @@ interval:
           bool ready = l >= 0 && s >= 4;              // show the logo at least 4 s
           if (ready || s >= 180) {                    // 3 min max, then the main page shows "--"
             id(splash_done) = true;
-            id(go_main).execute();
+            if (!id(wifi_offered) && !wifi::global_wifi_component->has_sta()) {   // first start: offer Wi-Fi
+              id(ui_wifi).execute(); id(lv).show_page(id(wifi_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
+            } else id(go_main).execute();
             return;
           }
           int pct = s >= 60 ? 95 : (int) (s * 95 / 60);
@@ -2109,29 +2155,52 @@ script:
     then:
       - lambda: |-
           bool up = wifi::global_wifi_component->is_connected();
+          if (up) { id(wifi_offered) = true; nuweb::sh().join = 3; }
           lv_obj_set_style_text_color(id(wifi_icon), nudesk::th(up ? 0x2ECC71 : 0x6B7789), 0);
-          char b[200];
+          if (id(wifi_demo)) up = false;
+          char b[256];
           const char *clk = id(sntp_time).now().is_valid() ? "Clock set from the internet." :
                             id(rtc_kept_time) ? "Clock kept by the coin cell." : "Clock not set yet.";
           if (up) {
             snprintf(b, sizeof(b), "Connected to %s. %s", id(ssid_text).state.c_str(), clk);
             nudesk::set_text(id(w_state), b);
-            snprintf(b, sizeof(b), "Scan the code (or type http://%s on a phone or computer on the same Wi-Fi) to see the live readings and change settings in a browser.",
+            snprintf(b, sizeof(b), "Scan this code with your phone camera to open the readings and settings.\n\nThe phone must be on the same Wi-Fi. On a computer, open http://%s or http://${device_name}.local",
                      id(ip_text).state.c_str());
             nudesk::set_text(id(w_steps), b);
           } else {
-            snprintf(b, sizeof(b), "Not connected. %s", clk);
-            nudesk::set_text(id(w_state), b);
-            nudesk::set_text(id(w_steps), "1. Scan with your phone camera to join ${setup_ssid} (password ${setup_password}).\n2. A page opens: pick your Wi-Fi and type its password.\n3. Done. The screen works the same without Wi-Fi.");
+            int j = nuweb::sh().join;
+            if (j == 1) nudesk::set_text(id(w_state), "Joining your Wi-Fi...");
+            else if (j == 2) nudesk::set_text(id(w_state), "Could not connect. Check the password and try again.");
+            else if (wifi::global_wifi_component->has_sta() && !id(wifi_demo)) nudesk::set_text(id(w_state), "Your Wi-Fi is out of reach. The unit keeps trying.");
+            else { snprintf(b, sizeof(b), "Not connected. %s", clk); nudesk::set_text(id(w_state), b); }
+            nudesk::set_text(id(w_steps), "1. Scan the code with your phone camera and tap Join. Or pick ${setup_ssid} in the phone's Wi-Fi list, password ${setup_password}.\n2. A set-up page opens by itself. If not, open 192.168.4.1 in the browser.\n3. Pick your Wi-Fi, type its password, tap Connect.\n4. A new code appears here. Scan it to open the readings.\nNo Wi-Fi? Press Back. The readings work without it.");
           }
       # the QR code: join the setup hotspot while offline, open the browser view once connected
       - lvgl.qrcode.update:
           id: w_qr
           text: !lambda |-
-            if (wifi::global_wifi_component->is_connected() && !id(ip_text).state.empty())
+            if (!id(wifi_demo) && wifi::global_wifi_component->is_connected() && !id(ip_text).state.empty())
               return std::string("http://") + id(ip_text).state + "/";
             return std::string("WIFI:T:WPA;S:${setup_ssid};P:${setup_password};;");
 
+  - id: ui_ota                          # phase 0 start, 1 progress, 2 done, 3 failed
+    mode: restart
+    parameters:
+      phase: int
+      pct: float
+    then:
+      - lambda: |-
+          if (phase == 0) id(lv).show_page(id(ota_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
+          nudesk::set_text(id(o_title), phase == 3 ? "Update failed" : phase == 2 ? "Update installed" : "Installing update");
+          nudesk::set_text(id(o_text), phase == 3 ? "The unit keeps the old version." : phase == 2 ? "Restarting..." : "Keep the unit plugged in.");
+          lv_bar_set_value(id(o_bar), (int) pct, LV_ANIM_OFF);
+          lv_refr_now(nullptr);          // an update from ESPHome blocks the main loop, so draw it here
+      - if:
+          condition:
+            lambda: 'return phase == 3;'
+          then:
+            - delay: 6s
+            - lvgl.page.show: main_page
   - id: ui_saver
     then:
       - lambda: |-
@@ -2238,6 +2307,7 @@ script:
       - delay: 1s                          # let the browser get its answer
       - lambda: |-
           int what = id(ask_reset); id(ask_reset) = 0;
+          if (what == 1 || what == 2) id(wifi_offered) = false;       // offer the Wi-Fi page again
           if (what == 3 || what == 4) {
             if (what == 3) id(co2_cal).execute(420.0f); else id(gas_relearn).execute();
             id(ui_expert).execute(); id(lv).show_page(id(expert_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
@@ -2309,7 +2379,7 @@ script:
           int mode = id(theme_sel).active_index().value_or(0);    // 0 auto, 1 light, 2 dark
           bool clock_ok = id(sntp_time).now().is_valid() || id(rtc_time).now().is_valid();
           bool light = mode == 1 || (mode == 0 && clock_ok && !id(is_night).state);
-          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(guide_page)->obj, id(expert_page)->obj};
+          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(ota_page)->obj, id(guide_page)->obj, id(expert_page)->obj};
           static bool ready = false;
           if (!ready) { for (auto *p : pages) theme_init(p); ready = true; }
           if (light == theme_light()) return;
@@ -2364,12 +2434,15 @@ script:
             nudesk::set_text(id(date_lbl), "Connect Wi-Fi once to set the clock");
           }
           nuwx::tick(wifi::global_wifi_component->is_connected());
+          if (nuweb::sh().join == 1 && !wifi::global_wifi_component->is_connected() && millis() - nuweb::sh().join_at > 35000UL) nuweb::sh().join = 2;
+          if (id(wifi_page)->is_showing()) id(ui_wifi).execute();
           // screensaver (v0.6.0)
           {
             static const uint8_t SV_MIN[] = {0, 1, 5, 15, 30};
             uint32_t mins = SV_MIN[id(saver_sel).active_index().value_or(0) % 5];
+            if (mins && id(wifi_page)->is_showing()) mins = std::max<uint32_t>(mins, 10);   // time to find the phone
             if (id(saver_page)->is_showing()) id(ui_saver).execute();
-            else if (mins && id(splash_done) && !id(screen_dark) && !id(confirm_page)->is_showing() &&
+            else if (mins && id(splash_done) && !id(ota_page)->is_showing() && !id(screen_dark) && !id(confirm_page)->is_showing() &&
                      lv_display_get_inactive_time(nullptr) >= mins * 60000UL) {
               id(saver_new) = true; id(ui_saver).execute();
               id(lv).show_page(id(saver_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);

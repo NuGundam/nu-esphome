@@ -142,8 +142,13 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
 - A line under the ring says what to do, and uses the outdoor weather and air quality
   (Open-Meteo, no key) to tell whether opening a window helps.
 - Mold watch counts the damp hours of the last day. This is a rule of thumb, not a standard.
-- Set-up is a hotspot with a QR code on the screen. With no Wi-Fi it still measures; the clock
-  then needs the RTC coin cell.
+- Set-up is a hotspot with a QR code and steps on the screen, shown by itself on the first start.
+  The phone gets a set-up page made for this unit, which says when a password is wrong. Once
+  connected, a second QR code opens the readings. With no Wi-Fi it still measures; the clock then
+  needs the RTC coin cell.
+- **Update page** (v0.9.1): `/firmware` on the unit installs a new version from a file, with no
+  ESPHome needed. It takes the build's `firmware.ota.bin` and checks that the file is for this unit
+  before sending it. There is no password, so anyone on the same network can use it.
 - Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.
