@@ -35,6 +35,11 @@ h2{font-size:16px;font-weight:600;margin:0 0 8px}
 #scn{position:relative;height:16px;font-size:12px;color:var(--mut)}#scn span{position:absolute;transform:translateX(-50%)}
 .chk{display:flex;gap:16px;flex-wrap:wrap}.chk input{margin-right:6px}
 #rc{background:var(--bg);border:1px solid #E74C3C;border-radius:10px;padding:12px;margin-top:8px}
+#pe{display:grid;grid-template-columns:240px 1fr;gap:18px;padding:12px 0;align-items:start}#pv{width:240px;height:400px;border-radius:12px;background:#000;display:block;touch-action:none}#pv.mv{cursor:grab}
+#pe .row:first-child{border-top:0}#pe .srch{flex-wrap:wrap}#pm{font-size:14px;min-height:1.4em}
+[hidden]{display:none!important}#pg{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px;margin:8px 0}#pg button{padding:0;border:2px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg);aspect-ratio:3/5;cursor:pointer}#pg button.sel{border-color:var(--acc)}#pg img{width:100%;height:100%;object-fit:cover;display:block}
+#pmz{margin:12px 0 16px}#pmz h3{font-size:15px;margin:0 0 4px}.pz{border-top:1px solid var(--line);padding:8px 0;font-size:14px}.pz div{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.pz b{font-size:17px;min-width:58px}.pz span:last-child{margin-left:auto;font-size:17px;font-variant-numeric:tabular-nums}.pz p{margin:2px 0 0}.pz .zb{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;position:relative;margin:8px 0 2px;font-size:12px;color:var(--mut)}.pz .zb i{height:10px;border-radius:3px;margin-bottom:18px;position:relative}.pz .zb i em{position:absolute;top:12px;right:-1px;transform:translateX(50%);font-style:normal}.pz .zb u{position:absolute;top:-4px;width:4px;height:18px;border-radius:2px;background:var(--txt);margin-left:-2px}.pz .zn{margin:0}.pz .zn i{height:auto;margin:0;font-style:normal;text-align:center}.pz p+p{color:var(--mut)}
+@media(max-width:560px){.pz div>span:nth-child(2){order:3;flex-basis:100%;margin-top:-6px}}
 #guide h3{font-size:15px;margin:14px 0 2px}#guide p{margin:0;color:var(--mut);font-size:14px}
 :root{--l0:#68D391;--l1:#F0C060;--l2:#F0A050;--l3:#E87C6E;--l4:#C084FC}.light{--l0:#1B7F47;--l1:#8A6500;--l2:#A85600;--l3:#C23B2B;--l4:#7C3FC4}
 #xp input{background:var(--bg);color:var(--txt);border:1px solid var(--g1);border-radius:8px;padding:8px;width:110px;font:inherit}
@@ -53,7 +58,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 .srch button,#wr button{background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}.srch .red{color:#E74C3C}#wr button{display:block;width:100%;text-align:left;margin:6px 0}
 .info{color:var(--mut);font-size:13px}
 #off{display:none;background:#3a1d1d;color:#f3b4b4;border-radius:8px;padding:8px 12px;margin-top:10px;font-size:14px}
-@media(max-width:620px){.hero{grid-template-columns:1fr;justify-items:center}.row{grid-template-columns:1fr}}
+@media(max-width:620px){#pe{grid-template-columns:1fr;justify-items:center}#pe>div{width:100%}.hero{grid-template-columns:1fr;justify-items:center}.row{grid-template-columns:1fr}}
 </style></head>
 <body><main>
 <header><div class="logo">Nu-AQI</div><div class="clk" id="clk">--</div></header>
@@ -66,7 +71,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div><div id="why">Readings in a minute</div><div class="tiles" id="tiles" style="margin-top:14px"></div><div id="mold" class="info" style="margin-top:10px"></div></div>
 </div>
 <section><div class="gh"><h2 id="gt">CO2</h2><span id="gnote"></span></div>
-<div id="gbox"><svg id="gsvg" viewBox="0 0 800 200" preserveAspectRatio="none"></svg><div id="glab"></div></div><div id="gexp"></div><div id="scb"></div><div id="scn"></div><div id="scl"></div></section>
+<div id="gbox"><svg id="gsvg" viewBox="0 0 800 200" preserveAspectRatio="none"></svg><div id="glab"></div></div><div id="gexp"></div><div id="pmz" hidden></div><div id="scb"></div><div id="scn"></div><div id="scl"></div></section>
 <section><div class="gh"><h2 id="wt">Weather</h2><span class="info" id="wa"></span></div>
 <div id="wn"></div><div id="wd"></div>
 <div class="srch"><input id="wq" type="text" placeholder="City or ZIP code" autocomplete="off" aria-label="City or ZIP code"><button id="wb">Find</button><button id="wf">Remove</button></div>
@@ -79,9 +84,30 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div class="row"><span>Brightness now</span><span id="s_now">--</span></div>
 <div class="row"><label for="s_night">At night</label><select id="s_night" data-k="night"><option>Dim</option><option>Off (tap to wake)</option><option>Same as day</option></select></div>
 <div class="row"><label for="s_nb">Night brightness</label><div class="rng"><input id="s_nb" data-k="nightb" type="range" min="1" max="50" step="1"><span id="s_nb_o"></span></div></div>
-<div class="row"><label for="s_hours">Night hours</label><select id="s_hours" data-k="hours"><option>21:00-07:00</option><option>22:00-07:00</option><option>23:00-07:00</option><option>22:00-06:00</option><option>23:00-08:00</option></select></div>
+<div class="row"><label for="nf">Night starts</label><select id="nf"></select></div>
+<div class="row"><label for="nt">Night ends</label><select id="nt"></select></div>
+<div id="nn" class="info" hidden>Start and end are the same, so there is no night.</div>
 <div class="row"><label for="s_saver">Screensaver</label><select id="s_saver" data-k="saver"><option>Off</option><option>After 1 minute</option><option>After 5 minutes</option><option>After 15 minutes</option><option>After 30 minutes</option></select></div>
 <div class="row"><span>Screensaver shows</span><div class="chk"><label><input type="checkbox" data-b="1">Clock</label><label><input type="checkbox" data-b="2">Weather</label><label><input type="checkbox" data-b="4">Air quality</label></div></div>
+<div class="row"><span>Screensaver photos</span><div class="srch" style="margin:0"><button id="pb">Choose a photo</button><button id="pd" class="red" hidden>Remove</button><button id="ps">Show the screensaver</button><input id="pf" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></div></div>
+<div id="pcd" hidden><div class="info" id="pcs"></div><div id="pg"></div>
+<div class="srch" id="pgn" hidden><button id="pgp">&lt; Previous</button><span id="pgt" class="info" style="align-self:center"></span><button id="pgx">Next &gt;</button></div>
+<div class="row"><label for="pw">Change the photo</label><select id="pw"><option>Every minute</option><option>Every 5 minutes</option><option>Every 15 minutes</option><option>Every hour</option><option>Each time the screensaver starts</option></select></div>
+<div class="row"><label for="po">Order</label><select id="po"><option>In order</option><option>Shuffled</option></select></div></div>
+<div id="pnc" class="info" hidden></div>
+<div class="row"><label for="pnt">Photos at night</label><select id="pnt"><option>Show</option><option>Hide</option></select></div>
+<div id="pe"><canvas id="pv" width="480" height="800" aria-label="Preview of the screensaver"></canvas><div>
+<div id="pz" hidden><div class="info">Drag the photo to move it.</div>
+<div class="row"><label for="ph">Fit</label><select id="ph"><option>Fill the screen</option><option>Show the whole photo</option></select></div>
+<div class="row"><label for="pk">Zoom</label><input id="pk" type="range" min="1" max="4" step="0.01" value="1"></div>
+<div class="srch"><button id="pr">Rotate</button><button id="py">Save to the unit</button><button id="pn">Cancel</button></div></div>
+<div class="row"><label for="pt">Text colour</label><select id="pt"><option>Automatic</option><option>Light</option><option>Dark</option><option>From the photo</option></select></div>
+<div class="row"><label for="pl">Border</label><select id="pl"><option>Off</option><option>Around the text</option><option>Around the screen</option></select></div>
+<div class="row"><label for="pc">Border colour</label><select id="pc"><option>Air quality</option><option>Weather</option><option>Same as the text</option></select></div>
+<div class="srch" id="pas" hidden><button id="paj">Adjust this photo</button><button id="pad" class="red">Delete this photo</button></div>
+<div id="pm" role="status"></div>
+<div class="info">Automatic picks light or dark text for the photo and shades it only where needed. The text moves every minute to a calm part of the photo. Photos stay on the unit or its memory card.</div>
+</div></div>
 <div class="row"><span>Help</span><div class="srch" style="margin:0"><button id="gb">What the unit watches</button></div></div>
 <div class="row"><span>Reset</span><div class="srch" style="margin:0"><button id="rw" class="red">Forget Wi-Fi</button><button id="ra" class="red">Factory reset</button></div></div>
 <div id="rc" hidden><div id="rct"></div><div class="srch" style="margin:10px 0 0"><button id="ry" class="red"></button><button id="rn">Cancel</button></div></div>
@@ -111,7 +137,7 @@ let WARM,CMF;try{theme(localStorage.l==1)}catch(e){theme(false)}
 const NAMES=['Excellent','Good','Moderate','Sensitive','Unhealthy','Very unhealthy'];
 const M=[['CO2','ppm',0],['PM2.5','µg/m³',1],['VOC','index',0],['NOx','index',0],['Temperature','',1],['Humidity','%',0],['Abs. humidity','g/m³',1],['Dew point','',1],['Air quality','of 100',0]];
 const MOLD=['low','watch','high'];
-const HRS=[[21,7],[22,7],[23,7],[22,6],[23,8]],p2=n=>(n<10?'0':'')+n;
+const p2=n=>(n<10?'0':'')+n,tm=(m,k)=>{const h=m/60|0,n=m%60;return k==1?p2(h)+':'+p2(n):(h%12||12)+(n?':'+p2(n):'')+(h<12?' AM':' PM')};let NK=-1;
 let S=null,H=null,SC=null,sel=0,busy={};
 const $=id=>document.getElementById(id);
 const tiles=$('tiles');
@@ -127,19 +153,20 @@ const l=S.lvl,c=l<0?WARM:COL[l];
 $('arc').setAttribute('stroke',l<0?WARM:FILL[l]);$('arc').setAttribute('stroke-dasharray',(l<0?15:100-l*15)+' 100');
 $('lvl').textContent=l<0?'Warming up':NAMES[l];$('lvl').style.color=c;
 $('why').textContent=S.why;$('clk').textContent=S.t?(S.t+' · '+S.d):'Clock not set yet';
-[...tiles.children].forEach((b,i)=>{b.children[0].textContent=M[i][0];b.children[1].textContent=fmt(i,shown(i,S.m[i]));
+[...tiles.children].forEach((b,i)=>{const z=i==1&&S.pz&&SC&&SC[1].pm;b.children[0].textContent=z?SC[1].pm[S.pl][0]:M[i][0];b.children[1].textContent=fmt(i,z?S.pz[S.pl]:shown(i,S.m[i]));
 b.children[2].textContent=unit(i);const ml=S.ml[i];b.style.borderColor=BC(i,ml);b.classList.toggle('sel',i==sel)});
 const st=S.s;
-if(st.clock!==HRS.k){HRS.k=st.clock;[...$('s_hours').options].forEach((o,i)=>{const h=HRS[i];o.textContent=st.clock==1?p2(h[0])+':00-'+p2(h[1])+':00':(h[0]-12)+' PM - '+h[1]+' AM'})}
+if(st.clock!==NK){NK=st.clock;['nf','nt'].forEach(i=>{const e=$(i),v=e.value;e.innerHTML='';for(let m=0;m<1440;m+=30)e.add(new Option(tm(m,NK),m));e.value=v})}
+if(!busy.nf){['nf','nt'].forEach(i=>{const e=$(i),v=st[i];if(![...e.options].some(o=>o.value==v)){const o=[...e.options].find(o=>+o.value>v);e.add(new Option(tm(v,NK),v),o||null)}e.value=v});$('nn').hidden=st.nf!=st.nt}
 if(!busy.sv)document.querySelectorAll('[data-b]').forEach(c=>{c.checked=!!(st.sv&c.dataset.b)});
-[['s_units',st.units],['s_night',st.night],['s_hours',st.hours],['s_theme',st.theme],['s_clock',st.clock],['s_saver',st.saver]].forEach(([id,v])=>{if(!busy[id])$(id).selectedIndex=v});
+[['s_units',st.units],['s_night',st.night],['s_theme',st.theme],['s_clock',st.clock],['s_saver',st.saver]].forEach(([id,v])=>{if(!busy[id])$(id).selectedIndex=v});
 [['s_day',st.day],['s_nb',st.nightb]].forEach(([id,v])=>{if(!busy[id]){$(id).value=v;$(id+'_o').textContent=Math.round(v)+' %'}});
 $('s_now').textContent=S.br==null?'--':S.br<1?'Off, tap the screen to wake it':S.br+' %'+(S.bn?' (night)':'');
 $('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+' · up '+Math.floor(S.up/3600)+' h';
 if(S.mold){$('mold').textContent='Mold watch: '+MOLD[S.mold[0]]+' · damp for '+S.mold[1]+' h in the last day';$('mold').style.color=S.mold[0]?COL[S.mold[0]+1]:''}
 if(S.x)XK.forEach((k,i)=>{const e=$('x'+i);if(document.activeElement!==e&&!busy['x'+i])e.value=i==0&&S.un==0?(S.x[0]*1.8).toFixed(1):S.x[i]});
 $('xtu').textContent=S.un==1?'°C':'°F';
-wx();graph();
+wx();graph();picst();
 }
 function sig(r){return r>=-55?'excellent':r>=-67?'good':r>=-75?'fair':'weak'}   // same steps as wifi_word() in nu_web.h
 function ico(c,d){return c<0?'':c<2?(d?'☀️':'🌙'):c==2?(d?'⛅':'☁️'):c==3?'☁️':c<50?'🌫️':(c>70&&c<78)||c==85||c==86?'❄️':c>94?'⛈️':'🌧️'}
@@ -167,7 +194,7 @@ b.onclick=()=>{r.textContent='';$('wq').value='';setk('loc',p.latitude.toFixed(2
 catch(e){r.textContent='The search needs internet on this phone or computer. Check the connection and try again.'}
 }
 let RV=null;
-function ask(v){RV=v;$('rct').textContent=v=='all'?'Are you sure? This erases the Wi-Fi network, the weather location, all settings and the Home Assistant link. It cannot be undone.':'Are you sure? The unit forgets this Wi-Fi network, and this page stops working until it is set up again. Other settings stay.';
+function ask(v){RV=v;$('rct').textContent=v=='all'?'Are you sure? This erases the Wi-Fi network, the weather location, all settings and the Home Assistant link. Photos on a memory card stay. It cannot be undone.':'Are you sure? The unit forgets this Wi-Fi network, and this page stops working until it is set up again. Other settings stay.';
 $('ry').textContent=v=='all'?'Yes, erase everything':'Yes, forget Wi-Fi';$('ry').hidden=false;$('rc').hidden=false;$('rc').scrollIntoView({block:'nearest'})}
 async function rst(){
 const v=RV,ap=S&&S.ap||'Nu-AQI-Setup';if(!v)return;RV=null;
@@ -190,7 +217,20 @@ el('b',q[3],r).style.color=hx([q[li?2:1]])[0];const a=i&&edge(sel,s.b[i-1][0]),z
 el('span',i==0?'< '+z:i==s.b.length-1?'≥ '+a:a+'–'+z,r);el('em',q[4],r)});
 [['Recommended',s.r[S&&S.un==1?1:0]],['Sensor',s.sn]].forEach(x=>{el('h3',x[0]);el('p',U(x[1]))});
 }
+function sizes(){                                   // the four particle sizes, only with the PM2.5 graph
+const b=$('pmz'),s=SC&&SC[1];b.hidden=!(sel==1&&s&&s.pm);if(b.hidden)return;
+const li=document.documentElement.classList.contains('light'),k=JSON.stringify([li,S&&S.pz,S&&S.zm,S&&S.pl]);if(b.dataset.k==k)return;b.dataset.k=k;b.textContent='';
+const el=(t,c,p)=>{const e=document.createElement(t);if(c!=null)e.textContent=c;(p||b).appendChild(e);return e};
+el('h3','Particle sizes');el('p',S&&S.zm||'').className='info';const nm=el('div');nm.className='pz';nm.style.border=0;nm.style.padding=0;const nz=el('div',null,nm);nz.className='zb zn';s.b.forEach(x=>{el('i',x[3],nz).style.color=hx([x[li?2:1]])[0]});
+s.pm.forEach((q,i)=>{const r=el('div');r.className='pz';const h=el('div',null,r);el('b',q[0],h);el('span','Concern: '+q[1],h).className='info';
+const v=S&&S.pz?S.pz[i]:null,E=q[4],bc=k=>hx([s.b[k][li?2:1]])[0];let k=0;while(k<4&&v>E[k])k++;
+const w=el('span',(v==null?'--':v.toFixed(1))+' µg/m³'+(v==null?'':', '+s.b[k][3]),h);if(v!=null)w.style.color=bc(k);
+const z=el('div',null,r);z.className='zb';for(let j=0;j<5;j++){const c=el('i',null,z);c.style.background=hx([s.b[j][1]])[0];if(j<4)el('em',E[j],c)}
+if(v!=null){const a=k?E[k-1]:0,e=k<4?E[k]:2*E[3]-E[2];el('u',null,z).style.left=(k+Math.max(0,Math.min(1,(v-a)/(e-a))))*20+'%'}
+const y=el('p',null,r);if(S&&S.pl==i)el('strong','Matters most now. ',y);y.append(q[2]);el('p','From: '+q[3],r)});
+el('div',s.pn).className='info'}
 function scale(){
+sizes();
 const b=$('scb'),nb=$('scn');b.textContent='';nb.textContent='';if(!SC||!SC[sel])return;
 const s=SC[sel],P=v=>Math.max(0,Math.min(100,(v-s.lo)/(s.hi-s.lo)*100));
 s.b.forEach((q,i)=>{const a=i?P(s.b[i-1][0]):0,last=i==s.b.length-1,z=last?100:P(q[0]),d=document.createElement('i');
@@ -243,6 +283,7 @@ if(el.tagName=='SELECT')el.onchange=()=>{setk(k,el.selectedIndex);setTimeout(pol
 else{el.oninput=()=>{busy[el.id]=1;$(el.id+'_o').textContent=el.value+' %'};
 el.onchange=()=>{setk(k,el.value);setTimeout(()=>{busy[el.id]=0;poll()},600)}}
 });
+['nf','nt'].forEach(i=>$(i).onchange=()=>{busy.nf=1;setk(i,$(i).value);setTimeout(()=>{busy.nf=0;poll()},2500)});
 const XK=['xt','xh','xc','xv','xn'];
 XK.forEach((k,i)=>{const e=$('x'+i);e.onchange=()=>{let v=parseFloat(e.value);if(isNaN(v))return;if(i==0&&S&&S.un==0)v=v/1.8;busy['x'+i]=1;setk(k,v.toFixed(1));setTimeout(()=>{busy['x'+i]=0;poll()},2500)}});
 ['xc','xg'].forEach(id=>{const b=$(id);let armed=0,t=0;b.textContent=b.dataset.t;b.onclick=async()=>{
@@ -260,6 +301,124 @@ $('icn').hidden=false;$('icn').textContent=n+(n==1?' more click':' more clicks')
 $('xq').onclick=()=>{expert(false);$('info').scrollIntoView({block:'nearest'})};
 $('gb').onclick=()=>{$('guide').hidden=!$('guide').hidden;if(!$('guide').hidden)$('guide').scrollIntoView({block:'start'})};
 $('ringb').onclick=()=>{sel=8;draw();$('gt').scrollIntoView({block:'nearest'})};$('ringb').onkeydown=e=>{if(e.key=='Enter')$('ringb').onclick()};
+// ---- screensaver picture (v0.12.0): crop here, the unit only gets a 480 x 800 JPEG. The colour rules are the ones in nu_pic.h
+const PW=480,PH=800,pv=$('pv'),pg=pv.getContext('2d',{willReadFrequently:true}),pq=document.createElement('canvas'),pqx=pq.getContext('2d',{willReadFrequently:true});
+pq.width=PW;pq.height=PH;
+let PE=0,PI=null,PR=0,PK=1,PX=0,PY=0,PID=0,PG=null,PA=0x3D8BFD,PS=null,PT=0;
+const lin=v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4,grey=l=>l<=.0031308?l*12.92:1.055*l**(1/2.4)-.055,ch=c=>[c>>16&255,c>>8&255,c&255];
+const lumc=c=>{const[r,g,b]=ch(c);return .2126*lin(r/255)+.7152*lin(g/255)+.0722*lin(b/255)},con=(a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+const mixc=(c,t,k)=>{const a=ch(c),b=ch(t);return a.reduce((o,v,i)=>o<<8|Math.round(v*(1-k)+b[i]*k),0)},css=c=>'#'+c.toString(16).padStart(6,'0');
+const LV=[0x68D391,0xF0C060,0xF0A050,0xE87C6E,0xC084FC,0xC084FC],LT={0x68D391:0x1B7F47,0xF0C060:0x8A6500,0xF0A050:0xA85600,0xE87C6E:0xC23B2B,0xC084FC:0x7C3FC4,0x3D8BFD:0x1F6FE0,0x90B8D8:0x4A6F8E,0x74B9E8:0x2473A6,0x5AA6E8:0x1D6DB5,0xB8C2CF:0x3A4553,0x8B98A9:0x566272};
+const onc=(c,d)=>d&&LT[c]!=null?LT[c]:c;
+const wxc=(c,d)=>c==null||c<0?0x8B98A9:c<2?(d?0xF0C060:0x90B8D8):c>94?0xC084FC:(c>70&&c<78)||c==85||c==86?0x74B9E8:c>50?0x5AA6E8:0xB8C2CF;
+function fitp(){                                    // draws the chosen photo, cropped, into the 480 x 800 working copy
+const t=PR%2,w=t?PI.naturalHeight:PI.naturalWidth,h=t?PI.naturalWidth:PI.naturalHeight,wh=$('ph').selectedIndex==1,s=(wh?Math.min:Math.max)(PW/w,PH/h)*PK,mx=Math.max(0,(w*s-PW)/2),my=Math.max(0,(h*s-PH)/2);
+PX=Math.max(-mx,Math.min(mx,PX));PY=Math.max(-my,Math.min(my,PY));
+pqx.setTransform(1,0,0,1,0,0);pqx.fillStyle='#000';pqx.fillRect(0,0,PW,PH);pqx.imageSmoothingQuality='high';
+const put=(c,x,y,k)=>{c.translate(x,y);c.rotate(PR*Math.PI/2);c.scale(k,k);c.drawImage(PI,-PI.naturalWidth/2,-PI.naturalHeight/2);c.setTransform(1,0,0,1,0,0)};
+if(wh){const b=document.createElement('canvas');b.width=24;b.height=40;const c=b.getContext('2d');c.imageSmoothingQuality='high';put(c,12,20,Math.max(24/w,40/h));pqx.drawImage(b,1,1,22,38,0,0,PW,PH);pqx.fillStyle='rgba(0,0,0,.35)';pqx.fillRect(0,0,PW,PH)}
+put(pqx,PW/2+PX,PH/2+PY,s);pqx.setTransform(1,0,0,1,0,0);measure()}
+function auto(){                                    // where to crop: the part with the most detail and skin tones, leaning to the middle
+const w=PI.naturalWidth,h=PI.naturalHeight,k=120/Math.max(w,h),a=Math.max(8,w*k|0),b=Math.max(8,h*k|0),c=document.createElement('canvas');c.width=a;c.height=b;
+const x=c.getContext('2d');x.drawImage(PI,0,0,a,b);const d=x.getImageData(0,0,a,b).data,wide=w/h>PW/PH,n=wide?a:b,v=new Float32Array(n);
+const L=(i,j)=>{const o=(j*a+i)*4;return .3*d[o]+.59*d[o+1]+.11*d[o+2]};
+for(let j=1;j<b;j++)for(let i=1;i<a;i++){const o=(j*a+i)*4,r=d[o],g=d[o+1],q=d[o+2],skin=r>95&&g>40&&q>20&&r-g>15&&r>q&&r-Math.min(g,q)>20&&r<250;v[wide?i:j]+=Math.min(60,Math.abs(L(i,j)-L(i-1,j))+Math.abs(L(i,j)-L(i,j-1)))+(skin?25:0)}
+const win=Math.min(n,Math.round(wide?b*PW/PH:a*PH/PW));let best=0,at=(n-win)/2;const tot=v.reduce((p,q)=>p+q,0)||1;
+for(let s=0;s<=n-win;s++){let e=0;for(let i=s;i<s+win;i++)e+=v[i]*(1-.5*Math.abs(i-s-win/2)/(win/2));e*=1-.35*Math.abs(s-(n-win)/2)/Math.max(1,(n-win)/2);if(e>best){best=e;at=s}}
+const off=((n-win)/2-at)/n*(wide?w*Math.max(PW/w,PH/h):h*Math.max(PW/w,PH/h));PX=wide?off:0;PY=wide?0:off}
+function measure(){
+const d=pqx.getImageData(0,0,PW,PH).data,w=Array(24).fill(0),s=w.map(()=>[0,0,0]);PG=new Float32Array(6000);
+for(let y=0;y<100;y++)for(let x=0;x<60;x++){let l=0;for(let k=0;k<4;k++){const o=((y*8+(k&2?6:2))*PW+x*8+(k&1?6:2))*4,R=d[o]/255,G=d[o+1]/255,B=d[o+2]/255;l+=.2126*lin(R)+.7152*lin(G)+.0722*lin(B);
+if(k)continue;const a=Math.max(R,G,B),e=a-Math.min(R,G,B);if(e<.08)continue;let h=a==R?(G-B)/e:a==G?2+(B-R)/e:4+(R-G)/e;if(h<0)h+=6;const i=Math.min(23,h*4|0),q=e*e;w[i]+=q;[R,G,B].forEach((v,j)=>s[i][j]+=v*q)}PG[y*60+x]=l/4}
+const b=w.indexOf(Math.max(...w));PA=w[b]<1?0x8B98A9:s[b].reduce((o,v)=>o<<8|Math.round(v/w[b]*255),0)}
+function area(x,y,w,h){
+const v=[];for(let j=Math.max(0,y>>3);j<=Math.min(99,(y+h-1)>>3);j++)for(let i=Math.max(0,x>>3);i<=Math.min(59,(x+w-1)>>3);i++)v.push(grey(PG[j*60+i]));
+v.sort((a,b)=>a-b);const m=v.reduce((a,b)=>a+b,0)/v.length;return{lo:v[v.length*.1|0],hi:v[Math.min(v.length-1,v.length*.9|0)],busy:Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/v.length)}}
+function look(a,mode,ex){
+if(!PG)return{text:0xC9D1D9,dark:0,shade:0};let best=null;
+for(let d=0;d<2;d++){if(mode==1&&d||mode==2&&!d)continue;let t=d?0x10151C:0xFFFFFF;
+if(mode==3){t=PA;for(let i=0;i<20&&(d?lumc(t)>.05:lumc(t)<.55);i++)t=mixc(t,d?0:0xFFFFFF,.12)}
+let s=0;for(;s<85;s+=5){const b=lin((d?a.lo:a.hi)*(1-s/100)+(d?s/100:0));if(con(lumc(t),b)>=4.5&&ex.every(c=>con(lumc(onc(c,d)),b)>=3))break}
+if(!best||s<best.shade)best={text:t,dark:d,shade:s}}
+return best}
+function spot(w,h,e){const t=[];for(let i=0;i<16;i++){const x=e+Math.random()*(PW-w-2*e)|0,y=e+Math.random()*(PH-h-2*e)|0,a=PG?area(x,y,w,h):{busy:0,hi:0,lo:0};t.push([a.busy+(a.hi-a.lo)*.3,x,y])}
+if(PG)t.sort((a,b)=>a[0]-b[0]);return t[Math.random()*4|0].slice(1)}
+function pdraw(){                                   // the same block as on the unit
+if(!S)return;const c=pg,sv=S.s.sv||1,wx=S.wx||{},clk=sv&1&&S.t,wo=sv&2&&wx.t!=null,air=S.lvl<0?0x3D8BFD:LV[S.lvl],sky=wxc(wx.c,wx.dy),aq=sv&4||(!clk&&!wo);
+const mode=$('pt').selectedIndex,place=$('pl').selectedIndex,bc=$('pc').selectedIndex,F=(w,s)=>w+' '+s+'px Montserrat,system-ui,sans-serif',L=[];
+if(clk){L.push([78,S.t,F(700,64),0]);L.push([22,S.d,F(400,20),1])}
+if(wo)L.push([52,Math.round(S.un==0?cToF(wx.t):wx.t)+'°  '+wx.txt,F(400,28),2]);
+if(aq){L.push([35,S.lvl<0?'Warming up':NAMES[S.lvl],F(400,32),3]);c.font=F(400,18);let l='';S.why.split(' ').forEach(w=>{if(l&&c.measureText(l+' '+w).width>340){L.push([20,l,F(400,18),1,1]);l=w}else l=l?l+' '+w:w});L.push([20,l,F(400,18),1,1])}
+let h=0;L.forEach((r,i)=>{r.y=h;h+=r[0]+(r[4]&&L[i+1]&&L[i+1][4]?0:8)});h-=8;
+const pad=PG||place==1?16:0,w=340+2*pad,H=h+2*pad,e=place==2?20:12;if(!PS||PS[2]!=H||PS[3]!=e)PS=[...spot(w,H,e),H,e];
+const[x,y]=PS,k=look(PG?area(x,y,w,H):null,mode,[aq&&air,wo&&sky].filter(Boolean)),ec=bc==0?air:bc==1?sky:k.text;
+c.fillStyle='#000';c.fillRect(0,0,PW,PH);if(PG)c.drawImage(pq,0,0);
+c.beginPath();c.roundRect(x,y,w,H,pad?22:0);c.fillStyle=(k.dark?'rgba(255,255,255,':'rgba(0,0,0,')+k.shade/100+')';c.fill();
+if(place==1){c.beginPath();c.roundRect(x+1.5,y+1.5,w-3,H-3,20);c.lineWidth=3;c.strokeStyle=css(onc(ec,k.dark));c.stroke()}
+if(place==2){c.lineWidth=8;c.strokeStyle=css(ec);c.strokeRect(4,4,PW-8,PH-8)}
+c.textBaseline='middle';L.forEach(r=>{let X=x+pad;const Y=y+pad+r.y+r[0]/2;c.font=r[2];c.fillStyle=css(r[3]==3?onc(air,k.dark):r[3]==1&&!PG?0x7D8794:k.text);
+if(r[3]==2){const f=c.font,q=c.fillStyle;c.font=F(400,40);c.fillStyle=css(onc(sky,k.dark));c.fillText(ico(wx.c,wx.dy),X,Y);c.font=f;c.fillStyle=q;X+=58}c.fillText(r[1],X,Y)});
+pv.dataset.k=JSON.stringify([k.text.toString(16),k.dark,k.shade,PA.toString(16),x,y,w,H])}
+// ---- memory card (v0.13.0): a gallery; new photos are fitted without asking, the originals stay in this page for "Adjust"
+let GL=null,GG=-1,GP=0,GS=0,GF={},GB=0;const GN=12;
+async function gal(){
+try{const g=S.cg;GL=await(await fetch('/pics',{cache:'no-store'})).json();GG=g;if(GS&&!GL.ids.includes(GS))GS=0;if(!GS&&GL.ids.length)GS=GL.ids[GL.ids.length-1];gdraw()}catch(e){}}
+function gdraw(){
+const on=S.card==1&&GL&&GL.card==1,n=on?GL.ids.length:0,pn=Math.max(1,Math.ceil(n/GN)),b=$('pg');$('pcd').hidden=!on;
+$('pnc').hidden=on;$('pnc').textContent=S.card==2?'The memory card is not formatted as FAT32. Format it on a computer, then put it back.':'Without a memory card the unit keeps one photo. With a card it shows a slideshow.';
+if(!on)return;
+GP=Math.max(0,Math.min(pn-1,GP));$('pcs').textContent=(n?n+(n==1?' photo':' photos'):'No photos yet')+' on the memory card, '+(GL.free/1024).toFixed(1)+' GB free.';
+const ids=GL.ids.slice().reverse().slice(GP*GN,GP*GN+GN);b.textContent='';
+ids.forEach(i=>{const e=document.createElement('button'),m=new Image();e.className=i==GS?'sel':'';e.setAttribute('aria-label','Photo '+i);m.loading='lazy';m.alt='';m.src='/pic?f='+i+'&v='+(GF[i]&&GF[i].v||0);e.onclick=()=>{if(PI)return;GS=i;pmsg('');gdraw();picst()};e.appendChild(m);b.appendChild(e)});
+$('pgn').hidden=pn<2;$('pgt').textContent=(GP+1)+' of '+pn;$('pgp').disabled=!GP;$('pgx').disabled=GP>=pn-1}
+const curp=()=>S.card==1&&GL&&GL.card==1&&GS?'f='+GS+'&v='+(GF[GS]&&GF[GS].v||0):S.pic?'v='+S.pic:'';
+function picst(){                                   // follow the unit: picture and look
+const v=S.s.svl||0;if(!busy.pl){$('pt').selectedIndex=v&3;$('pl').selectedIndex=v>>2&3;$('pc').selectedIndex=v>>4&3}
+const cd=S.card==1;if(!GB&&(S.cg!==GG||(!cd&&GL&&GL.card==1)))gal();else if(!GL)gdraw();
+if(!busy.pw){const w=S.s.svs||0;$('pw').selectedIndex=w&7;$('po').selectedIndex=w>>3&1;$('pnt').selectedIndex=w>>4&1}
+$('pnt').options[1].textContent='Hide ('+(S.s.nf==S.s.nt?'no night set':tm(S.s.nf,NK)+' - '+tm(S.s.nt,NK))+')'
+$('pd').hidden=cd||!S.pic||!!PI;$('pb').textContent=cd?'Add photos':S.pic?'Choose another photo':'Choose a photo';$('pb').disabled=!!GB;
+$('pas').hidden=!cd||!GS||!!PI||!!GB;$('paj').hidden=!(GF[GS]&&GF[GS].file);
+if(!PI&&PID!==curp()){const id=PID=curp();if(!id){PG=null;PS=null}
+else{const i=new Image();i.onload=()=>{if(PI||PID!=id)return;pqx.drawImage(i,0,0,PW,PH);measure();PS=null;pdraw()};i.onerror=()=>{if(PID==id)PID=-1};i.src='/pic?'+id}}
+pdraw()}
+const pmsg=(t,bad)=>{$('pm').textContent=t;$('pm').style.color=bad?'var(--l3)':''};
+function pend(){PI=null;PE=0;PID=-1;PG=null;PS=null;$('pz').hidden=true;pv.classList.remove('mv');$('pf').value=''}
+$('pb').onclick=()=>$('pf').click();
+const pimg=f=>new Promise((r,x)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{URL.revokeObjectURL(u);r(i)};i.onerror=()=>{URL.revokeObjectURL(u);x()};i.src=u});
+async function pjpg(max){for(const q of[.92,.88,.82,.75,.68,.6,.5,.4,.3]){const j=await new Promise(r=>pq.toBlob(r,'image/jpeg',q));if(j&&j.size<=max)return j}throw Error('This photo is too detailed for the unit. Zoom in or pick another one.')}
+async function psend(j,to){const f=new FormData();f.append('pic',j,'pic.jpg');const r=await fetch('/pic'+(to?'?f='+to:''),{method:'POST',headers:{'X-Nu':'1'},body:f}).catch(()=>{throw Error('The unit did not answer. The photo was not saved.')});const t=await r.text();if(!r.ok)throw Error(t);return+t.split(' ')[1]||0}
+async function padd(fs){                            // many photos: fit and send one after the other
+GB=1;let ok=0,bad=[],stop='';$('ph').selectedIndex=0;picst();
+for(let k=0;k<fs.length&&!stop;k++){pmsg('Adding photo '+(k+1)+' of '+fs.length+'. Keep this page open.');
+let i;try{i=await pimg(fs[k])}catch(e){bad.push(fs[k].name);continue}
+try{PI=i;PR=0;PK=1;auto();fitp();PS=null;pdraw();const id=await psend(await pjpg(29e4),'new');GF[id]={file:fs[k],v:0};GS=id;ok++}catch(e){stop=e.message}}
+GB=0;PI=null;PID=-1;GP=0;$('pf').value='';await poll();await gal();picst();
+pmsg(ok+(ok==1?' photo':' photos')+' added.'+(bad.length?' Could not open: '+bad.slice(0,4).join(', ')+(bad.length>4?' and '+(bad.length-4)+' more':'')+'.':'')+(stop?' Stopped: '+stop:''),bad.length||stop)}
+$('pf').onchange=e=>{const fs=[...e.target.files];if(!fs.length)return;if(S.card==1){padd(fs);return}pedit(fs[0],0)};
+function pedit(f,id){const i=new Image(),u=URL.createObjectURL(f);
+i.onload=()=>{PI=i;PE=id;PR=0;PK=1;$('ph').selectedIndex=0;auto();PS=null;$('pk').value=1;$('pz').hidden=false;pv.classList.add('mv');URL.revokeObjectURL(u);pmsg('Not saved yet.');fitp();picst();pv.scrollIntoView({block:'nearest'})};
+i.onerror=()=>{URL.revokeObjectURL(u);$('pf').value='';pmsg('This browser cannot open that file. Use a JPEG or PNG photo.',1)};i.src=u};
+$('pk').oninput=e=>{const k=+e.target.value;if(!PI)return;PX*=k/PK;PY*=k/PK;PK=k;fitp();pdraw()};
+$('ph').onchange=()=>{PK=1;$('pk').value=1;PX=PY=0;if(!$('ph').selectedIndex&&PR==0)auto();fitp();PS=null;pdraw()};
+$('pr').onclick=()=>{PR=(PR+1)%4;PX=PY=0;fitp();PS=null;pdraw()};
+$('pn').onclick=()=>{pend();pmsg('');picst()};
+let PD=null;pv.onpointerdown=e=>{if(!PI)return;PD=[e.clientX,e.clientY,PX,PY];pv.setPointerCapture(e.pointerId)};
+pv.onpointermove=e=>{if(!PD||!PI)return;const k=PW/pv.getBoundingClientRect().width;PX=PD[2]+(e.clientX-PD[0])*k;PY=PD[3]+(e.clientY-PD[1])*k;fitp();pdraw()};pv.onpointerup=pv.onpointercancel=()=>{PD=null};
+$('py').onclick=async()=>{
+const b=$('py');b.disabled=true;pmsg('Saving');
+try{const id=PE,j=await pjpg(id?29e4:112e3);await psend(j,id||'');if(id)GF[id].v++;pend();if(id)gdraw();pmsg('Saved, '+Math.round(j.size/1e3)+' KB. It shows when the screensaver starts.');setTimeout(poll,2200)}
+catch(e){pmsg(e.message,1)}b.disabled=false};
+{let armed=0;$('pd').onclick=async()=>{const b=$('pd');if(!armed){armed=1;b.textContent='Are you sure? Click again';setTimeout(()=>{armed=0;b.textContent='Remove'},5000);return}
+armed=0;b.textContent='Remove';await setk('picdel',1);pmsg('Photo removed.');setTimeout(poll,2500)}}
+$('paj').onclick=()=>{const g=GF[GS];if(g&&g.file)pedit(g.file,GS)};
+{let armed=0;$('pad').onclick=async()=>{const b=$('pad');if(armed!=GS){armed=GS;b.textContent='Are you sure? Click again';setTimeout(()=>{armed=0;b.textContent='Delete this photo'},5000);return}
+armed=0;b.textContent='Delete this photo';const id=GS;let ok=0;try{ok=(await fetch('/pics?del='+id,{method:'POST',headers:{'X-Nu':'1'}})).ok}catch(e){}
+pmsg(ok?'Photo deleted.':'The photo could not be deleted.',!ok);if(ok)delete GF[id];await poll();await gal();picst()}}
+$('pgp').onclick=()=>{GP--;gdraw()};$('pgx').onclick=()=>{GP++;gdraw()};
+['pw','po','pnt'].forEach(i=>$(i).onchange=()=>{busy.pw=1;setk('svs',$('pw').selectedIndex|$('po').selectedIndex<<3|$('pnt').selectedIndex<<4);setTimeout(()=>{busy.pw=0;poll()},2500)});
+$('ps').onclick=()=>{setk('page','saver');pmsg('Look at the unit. Tap its screen to go back.')};
+['pt','pl','pc'].forEach(i=>$(i).onchange=()=>{busy.pl=1;PS=null;pdraw();setk('svl',$('pt').selectedIndex|$('pl').selectedIndex<<2|$('pc').selectedIndex<<4);clearTimeout(PT);PT=setTimeout(()=>{busy.pl=0;poll()},2500)});
 fetch('/scale').then(r=>r.json()).then(j=>{SC=j;scale()}).catch(()=>{});
 poll();hist();const P1=setInterval(poll,3000),P2=setInterval(hist,60000);
 </script></body></html>

@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.11.0"
+  version: "0.16.0"
   setup_ssid: "Nu-AQI-Setup"
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
@@ -43,6 +43,8 @@ esphome:
   includes:
     - nu_desk.h
     - nu_web_page.h
+    - nu_sd.h
+    - nu_pic.h
     - nu_web.h
     - nu_weather.h
   on_shutdown:
@@ -76,6 +78,8 @@ esphome:
             ESP_LOGI("fw", "%s", FW_MARK);
             nuweb::sh().version = "${version}";
             nuweb::read_restart();
+            nupic::begin();
+            nusd::begin();
             nuweb::begin();
             nuwx::setup();
             { std::lock_guard<std::mutex> l(nuweb::sh().mu); nuweb::sh().scale = nudesk::scale_json(); }
@@ -105,7 +109,12 @@ esp32:
   cpu_frequency: 240MHz            # the RGB panel needs it; the SEN66 sits in its own pod
   framework:
     type: esp-idf
+    advanced:                                # v0.13.0: photos on the memory card (nu_sd.h)
+      include_builtin_idf_components: [fatfs, sdmmc, esp_driver_sdspi, esp_driver_sdmmc]
+      disable_fatfs: false
+      disable_vfs_support_dir: false
     sdkconfig_options:
+      CONFIG_FATFS_SECTOR_512: y
       # v0.3.3: internal RAM was down to 30 KB and Wi-Fi could not start (ESP_ERR_NO_MEM; in v0.3.1 the
       # hotspot crashed). The screen's two bounce buffers live there (2 x 16 KB). So: normal 32 KB data
       # cache (64 KB came out of internal RAM), Wi-Fi/lwIP buffers and small allocations in PSRAM.
@@ -232,6 +241,14 @@ globals:
     type: int
     restore_value: yes
     initial_value: '7'
+  - id: saver_look            # v0.12.0: text colour (0 auto, 1 light, 2 dark, 3 picture) + border x4 (0 off, 1 text, 2 screen) + border colour x16 (0 air, 1 weather, 2 text)
+    type: int
+    restore_value: yes
+    initial_value: '0'
+  - id: saver_slide           # v0.13.0: photos on the card change every 1 (0), 5 (1), 15 (2), 60 (3) minutes or at each start (4); +8 = shuffled; +16 = no photos in the night hours (v0.15.0)
+    type: int
+    restore_value: yes
+    initial_value: '1'
   - id: wifi_offered          # v0.9.0: the first start shows the Wi-Fi page once
     type: bool
     restore_value: yes
@@ -252,6 +269,28 @@ globals:
 # -------------------------------------------------------
 # SETTINGS (also on the device's settings page and the web page)
 # -------------------------------------------------------
+datetime:                          # v0.16.0: any night start and end (was a list of five)
+  - platform: template
+    type: time
+    name: "Night Start"
+    id: night_from
+    icon: "mdi:clock-outline"
+    entity_category: config
+    time_id: sntp_time
+    initial_value: "22:00:00"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    type: time
+    name: "Night End"
+    id: night_to
+    icon: "mdi:clock-outline"
+    entity_category: config
+    time_id: sntp_time
+    initial_value: "07:00:00"
+    optimistic: true
+    restore_value: true
+
 select:
   - platform: template
     name: "Temperature Units"
@@ -275,18 +314,6 @@ select:
     restore_value: true
     on_value:
       - script.execute: apply_brightness
-  - platform: template
-    name: "Night Hours"
-    id: night_hours
-    icon: "mdi:clock-outline"
-    entity_category: config
-    options: ["21:00-07:00", "22:00-07:00", "23:00-07:00", "22:00-06:00", "23:00-08:00"]
-    initial_option: "22:00-07:00"
-    optimistic: true
-    restore_value: true
-    on_value:
-      - script.execute: apply_brightness
-
   - platform: template
     name: "Theme"
     id: theme_sel
@@ -570,10 +597,7 @@ binary_sensor:
       auto now = id(sntp_time).now();
       if (!now.is_valid()) now = id(rtc_time).now();
       if (!now.is_valid()) return false;
-      const auto &h = nudesk::NIGHT_HOURS;
-      int i = id(night_hours).active_index().value_or(1);
-      int on = h[i][0], off = h[i][1], hr = now.hour;
-      return on > off ? (hr >= on || hr < off) : (hr >= on && hr < off);
+      return nudesk::in_night(now.hour * 60 + now.minute, id(night_from).hour * 60 + id(night_from).minute, id(night_to).hour * 60 + id(night_to).minute);
     on_state:
       - script.execute: apply_brightness
       - script.execute: ui_update
@@ -988,6 +1012,7 @@ lvgl:
             y: 150
             text_font: f_huge
             text: "--"
+        - label: { id: d_deg, x: 380, y: 174, text_font: montserrat_32, text_color: 0x8B98A9, text: "", hidden: true }
         - label:
             id: d_unit
             align: TOP_MID
@@ -1040,6 +1065,54 @@ lvgl:
             text_font: montserrat_18
             text_color: 0xB8C2CF
             text: ""
+
+        - obj:                          # v0.14.0: the four particle sizes, only on the PM2.5 page, filled by nudesk::size_list()
+            id: d_sizes
+            x: 18
+            y: 702
+            width: 444
+            height: 90
+            radius: 16
+            border_width: 0
+            pad_all: 0
+            bg_color: 0x141B26
+            scrollable: false
+            hidden: true
+            on_click:
+              - script.execute: ui_sizes
+              - lvgl.page.show: sizes_page
+
+    # ---------------- particle sizes (v0.14.0) ----------------
+    - id: sizes_page
+      bg_color: 0x0B0F17
+      bg_opa: COVER
+      text_color: 0xE6EDF3
+      scrollable: false
+      widgets:
+        - button:
+            x: 20
+            y: 20
+            width: 120
+            height: 56
+            radius: 28
+            bg_color: 0x141B26
+            widgets:
+              - label: { align: CENTER, text: "\uf053  Back" }
+            on_click:
+              - script.execute: show_detail
+              - lvgl.page.show: detail_page
+        - label: { x: 164, y: 32, text_font: montserrat_28, text: "Particle sizes" }
+        - obj:
+            id: z_list
+            x: 24
+            y: 94
+            width: 432
+            height: 700
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            radius: 0
+            scrollable: false
 
     # ---------------- what it means (v0.11.0): bands, colours, recommended range, sensor ----------------
     - id: info_page
@@ -1247,17 +1320,24 @@ lvgl:
               - select.set_index:
                   id: night_mode
                   index: !lambda return x;
-        - label: { x: 28, y: 390, text: "Night hours", text_color: 0x8B98A9 }
+        - label: { x: 28, y: 390, text: "Night starts", text_color: 0x8B98A9 }
+        - label: { x: 248, y: 390, text: "Night ends", text_color: 0x8B98A9 }
         - dropdown:
-            id: s_hours
+            id: s_nf
             x: 28
             y: 422
-            width: 424
-            options: ["21:00-07:00", "22:00-07:00", "23:00-07:00", "22:00-06:00", "23:00-08:00"]
+            width: 204
+            options: ["12 AM"]           # filled by ui_settings: every half hour, in the clock's style
             on_change:
-              - select.set_index:
-                  id: night_hours
-                  index: !lambda return x;
+              - lambda: 'auto c = id(night_from).make_call(); c.set_time((int) x / 2, (int) x % 2 * 30, 0); c.perform();'
+        - dropdown:
+            id: s_nt
+            x: 248
+            y: 422
+            width: 204
+            options: ["12 AM"]           # filled by ui_settings: every half hour, in the clock's style
+            on_change:
+              - lambda: 'auto c = id(night_to).make_call(); c.set_time((int) x / 2, (int) x % 2 * 30, 0); c.perform();'
         - label: { x: 28, y: 500, text: "Theme", text_color: 0x8B98A9 }
         - dropdown:
             id: s_theme
@@ -1454,6 +1534,18 @@ lvgl:
             text_font: montserrat_14
             text_color: 0x6B7789
             text: ""
+        - label: { x: 28, y: 430, text_color: 0x8B98A9, text: "Screensaver photos" }
+        - label: { id: s_pic, x: 28, y: 464, width: 424, long_mode: WRAP, text_font: montserrat_20, text: "" }
+        - label: { x: 28, y: 584, text: "Hide photos at night" }
+        - label: { id: s_pnh, x: 28, y: 614, width: 330, text_font: montserrat_18, text_color: 0x8B98A9, text: "" }
+        - switch:
+            id: s_pn
+            x: 372
+            y: 582
+            width: 80
+            height: 40
+            on_change:
+              - lambda: 'id(saver_slide) = (id(saver_slide) & ~16) | (x ? 16 : 0);'
         - label: { align: TOP_MID, y: 742, text_color: 0x8B98A9, text: "3 of 3" }
         - button:
             x: 28
@@ -1895,13 +1987,14 @@ lvgl:
         - label: { id: dv_n, x: 28, y: 150, width: 136, long_mode: CLIP, text_font: montserrat_16, text_line_space: 12, text_color: 0x8B98A9, text: "" }
         - label: { id: dv_v, x: 172, y: 150, width: 300, long_mode: CLIP, text_font: montserrat_16, text_line_space: 12, text: "" }
 
-    # ---------------- screensaver (v0.6.0): black, the block moves every minute ----------------
+    # ---------------- screensaver (v0.6.0; v0.12.0: a photo behind it), the block moves every minute ----------------
     - id: saver_page
       bg_color: 0x000000
       bg_opa: COVER
       scrollable: false
       widgets:
         - obj:
+            id: sv_root
             x: 0
             y: 0
             width: 480
@@ -2022,6 +2115,7 @@ interval:
   - interval: 200ms
     then:
       - lambda: |-
+          if (nupic::ready() && id(saver_page)->is_showing()) id(ui_saver).execute();      // the next photo is unpacked
           std::string k, v;
           while (nuweb::pop(k, v)) {
             int n = atoi(v.c_str());
@@ -2031,7 +2125,8 @@ interval:
               auto c = x->make_call(); c.set_value(atof(v.c_str())); c.perform(); };
             if (k == "units") pick(id(units_sel));
             else if (k == "night") pick(id(night_mode));
-            else if (k == "hours") pick(id(night_hours));
+            else if ((k == "nf" || k == "nt") && n >= 0 && n < 1440) {          // minutes after midnight
+              auto c = k == "nf" ? id(night_from).make_call() : id(night_to).make_call(); c.set_time(n / 60, n % 60, 0); c.perform(); }
             else if (k == "reset") {              // the page asks first; nu_web.h checks it came from our own page
               if (v == "wifi" || v == "all") { id(ask_reset) = v == "all" ? 2 : 1; id(do_reset).execute(); }
             }
@@ -2039,6 +2134,12 @@ interval:
             else if (k == "clock") pick(id(clock_sel));
             else if (k == "saver") pick(id(saver_sel));
             else if (k == "sv") id(saver_show) = n & 7;
+            else if (k == "svl") { if ((n >> 2 & 3) <= 2 && (n >> 4 & 3) <= 2) id(saver_look) = n & 63; }
+            else if (k == "perf") for (int i = 0; i < nudesk::PF_N; i++) nudesk::perf()[i] = 0;
+            else if (k == "nightt") nudesk::night_test() = n ? (millis() | 1) : 0;
+            else if (k == "pzt") { auto &f = nudesk::pm_fake(); f.at = sscanf(v.c_str(), "%f_%f_%f_%f", &f.v[0], &f.v[1], &f.v[2], &f.v[3]) == 4 ? (millis() | 1) : 0; }
+            else if (k == "svs") { if ((n & 7) <= 4) id(saver_slide) = n & 31; }
+            else if (k == "picdel") nupic::remove();
             else if (k == "xt") { auto c = id(temp_offset_base).make_call(); c.set_value(-atof(v.c_str())); c.perform(); }
             else if (k == "xh") num(id(hum_off));
             else if (k == "xc") num(id(co2_off));
@@ -2056,6 +2157,7 @@ interval:
               else if (v == "ota") pg = id(ota_page)->index;
               else if (v == "guide") pg = id(guide_page)->index;
               else if (v == "guide2") pg = id(guide2_page)->index;
+              else if (v == "sizes") { id(shown_metric) = 1; id(ui_sizes).execute(); pg = id(sizes_page)->index; }
               else if (v == "guide3") pg = id(guide3_page)->index;
               else if (v == "settings2") { id(ui_settings).execute(); pg = id(settings2_page)->index; }
               else if (v == "settings3") { id(ui_settings).execute(); pg = id(settings3_page)->index; }
@@ -2086,10 +2188,15 @@ interval:
     then:
       - lambda: |-
           using namespace nudesk;
+          Timed tm(PF_STATE);
+          nuweb::wifi_speed();
+          if (id(settings3_page)->is_showing()) id(ui_photo_night).execute();
           float m[M_N] = {id(sen66_co2).state, id(pm_2_5).state, id(sen66_voc).state,
                           id(sen66_nox).state, id(sen66_temp).state, id(sen66_humid).state,
                           abs_hum(id(sen66_temp).state, id(sen66_humid).state), dew_point(id(sen66_temp).state, id(sen66_humid).state)};
           float pa = id(pm_aqi).state;
+          float z[] = {id(pm_1_0).get_raw_state(), id(pm_2_5).state, id(pm_4_0).get_raw_state(), id(pm_10_0).get_raw_state()}; nudesk::pm_test(z, millis());
+          { int was = pm_lead(); lead_update(z, millis()); if (pm_lead() != was) id(ui_update).execute(); }
           int l = id(level);
           static std::string s; s.clear(); s.reserve(1600);
           s += "{\"lvl\":"; s += std::to_string(l);
@@ -2102,9 +2209,13 @@ interval:
             s += ",\"t\":"; nuweb::jstr(s, clock_text(now, true, id(clock_sel).active_index().value_or(0) == 1));
             s += ",\"d\":"; nuweb::jstr(s, date_text(now));
           }
+          s += ",\"pz\":["; for (int i = 0; i < 4; i++) { if (i) s += ','; nuweb::jnum(s, z[i], 1); } s += "],\"pl\":" + std::to_string(pm_lead()) + ",\"zm\":"; nuweb::jstr(s, size_mix(z));
           s += ",\"dk\":"; s += theme_light() ? "0" : "1";
           s += ",\"un\":"; s += std::to_string(id(units_sel).active_index().value_or(0));
+          s += ",\"pic\":" + std::to_string(nupic::id().load()) + ",\"pb\":" + std::to_string(nupic::bytes().load());
+          s += ",\"card\":" + std::to_string(nusd::s().st.load()) + ",\"cg\":" + std::to_string(nusd::gen());
           s += ",\"bench\":" + std::to_string(nudesk::bench());
+          s += ",\"pf\":["; for (int i = 0; i < PF_N; i++) { if (i) s += ','; nuweb::jnum(s, perf()[i] / 1000.0f, 1); } s += ']';
           s += ",\"aq\":"; nuweb::jnum(s, air_score(m[M_CO2], m[M_VOC], m[M_NOX], pa), 0);
           s += ",\"fl\":"; nuweb::jnum(s, feels_like(m[M_TEMP], m[M_HUM]), 2);
           s += ",\"mold\":[" + std::to_string(mold().level()) + ","; nuweb::jnum(s, mold().hours(), 1); s += ','; nuweb::jnum(s, mold().surf, 0); s += ']';
@@ -2121,10 +2232,11 @@ interval:
           }
           s += "],\"s\":{\"units\":"; s += std::to_string(id(units_sel).active_index().value_or(0));
           s += ",\"night\":"; s += std::to_string(id(night_mode).active_index().value_or(0));
-          s += ",\"hours\":"; s += std::to_string(id(night_hours).active_index().value_or(1));
+          s += ",\"nf\":" + std::to_string(id(night_from).hour * 60 + id(night_from).minute) + ",\"nt\":" + std::to_string(id(night_to).hour * 60 + id(night_to).minute);
           s += ",\"clock\":"; s += std::to_string(id(clock_sel).active_index().value_or(0));
           s += ",\"saver\":"; s += std::to_string(id(saver_sel).active_index().value_or(0));
           s += ",\"sv\":"; s += std::to_string(id(saver_show) & 7);
+          s += ",\"svl\":" + std::to_string(id(saver_look)) + ",\"svs\":" + std::to_string(id(saver_slide));
           s += ",\"theme\":"; s += std::to_string(id(theme_sel).active_index().value_or(0));
           s += ",\"day\":"; nuweb::jnum(s, id(day_bright).state, 0);
           s += ",\"nightb\":"; nuweb::jnum(s, id(night_bright).state, 0);
@@ -2314,6 +2426,7 @@ script:
   - id: ui_saver
     then:
       - lambda: |-
+          nudesk::Timed tm(nudesk::PF_SAVER);
           using namespace nudesk;
           int show = id(saver_show) & 7; if (!show) show = 1;
           auto now = id(sntp_time).now();
@@ -2333,18 +2446,49 @@ script:
           if (a_on) {
             int l = id(level);
             float t = id(sen66_temp).state, rh = id(sen66_humid).state;
-            set_text(id(sv_lvl), l < 0 ? "Warming up" : LEVEL_NAME[l]);
-            lv_obj_set_style_text_color(id(sv_lvl), lv_color_hex(l < 0 ? WARM_COL : LEVEL_COL[l]), 0);
+            set_text(id(sv_lvl), l < 0 ? "Warming up" : LEVEL_SHORT[l]);
             set_text(id(sv_why), nuwx::line(l, driver(id(sen66_co2).state, id(sen66_voc).state, id(sen66_nox).state, id(pm_aqi).state),
                                             dew_point(t, rh), abs_hum(t, rh), w));
           }
           // move the block once a minute so nothing stays in one place
           static uint32_t moved = 0;
+          static std::array<uint32_t, 7> drawn{};
+          int lk = id(saver_look), mode = lk & 3, place = lk >> 2 & 3, bcol = lk >> 4 & 3;
+          bool hide = (id(saver_slide) & 16) && (id(is_night).state || (nudesk::night_test() && millis() - nudesk::night_test() < 240000));       // v0.15.0: the plain dark screensaver at night
+          if (nupic::show(id(saver_page)->obj, hide ? 0 : nupic::choose(id(saver_slide), id(saver_new)))) id(saver_new) = true;     // another photo: a new spot for the text
+          bool pic = nupic::pic().px != nullptr;
+          int pad = pic || place == 1 ? 16 : 0, bw = 340 + 2 * pad, edge = place == 2 ? 20 : 12;
+          if (lv_obj_get_style_pad_top(id(sv_box), LV_PART_MAIN) != pad) {
+            lv_obj_set_style_pad_all(id(sv_box), pad, 0); lv_obj_set_style_radius(id(sv_box), pad ? 22 : 0, 0); lv_obj_set_width(id(sv_box), bw); id(saver_new) = true; }
           if (id(saver_new) || millis() - moved > 60000UL) {
             id(saver_new) = false; moved = millis();
             lv_obj_update_layout(id(sv_box));
-            int rx = 480 - 340 - 24, ry = 800 - (int) lv_obj_get_height(id(sv_box)) - 24;
-            lv_obj_set_pos(id(sv_box), 12 + (int) (esp_random() % (rx > 1 ? rx : 1)), 12 + (int) (esp_random() % (ry > 1 ? ry : 1)));
+            int x, y; nupic::spot(bw, lv_obj_get_height(id(sv_box)), edge, x, y);
+            lv_obj_set_pos(id(sv_box), x, y);
+          }
+          // colours follow the picture under the text, the air and the weather (v0.12.0)
+          lv_obj_update_layout(id(sv_box));
+          int by = lv_obj_get_y(id(sv_box)), bh = lv_obj_get_height(id(sv_box));
+          if (by + bh > 800 - edge) { by = std::max(edge, 800 - edge - bh); lv_obj_set_y(id(sv_box), by); }   // the text grew
+          uint32_t air = id(level) < 0 ? WARM_COL : LEVEL_COL[id(level)], sky = nupic::wx_col(w.ok ? w.code : -1, w.day);
+          uint32_t need[2]; int nn = 0;
+          if (a_on) need[nn++] = air;
+          if (w_on) need[nn++] = sky;
+          auto look = nupic::look(nupic::area(lv_obj_get_x(id(sv_box)), by, bw, bh), mode, need, nn);
+          uint32_t edge_c = bcol == 0 ? air : bcol == 1 ? sky : look.text;
+          uint32_t bc = place == 1 ? nupic::on(edge_c, look.dark) : edge_c;
+          std::array<uint32_t, 7> cur = {look.text, (uint32_t) look.shade, look.dark, bc, air, sky, (uint32_t) (place | (pic ? 4 : 0))};
+          if (cur != drawn) {               // only touch styles when something changed: each one redraws the block
+            drawn = cur;
+            auto col = [](lv_obj_t *o, uint32_t c) { lv_obj_set_style_text_color(o, lv_color_hex(c), 0); };
+            uint32_t soft = pic ? look.text : 0x7D8794;
+            col(id(sv_time), look.text); col(id(sv_date), soft); col(id(sv_wxt), look.text); col(id(sv_why), soft);
+            col(id(sv_wxi), nupic::on(sky, look.dark)); col(id(sv_lvl), nupic::on(air, look.dark));
+            lv_obj_set_style_bg_color(id(sv_box), lv_color_hex(look.dark ? 0xFFFFFF : 0x000000), 0);
+            lv_obj_set_style_bg_opa(id(sv_box), look.shade * 255 / 100, 0);
+            lv_obj_set_style_border_color(id(sv_box), lv_color_hex(bc), 0); lv_obj_set_style_border_width(id(sv_box), place == 1 ? 3 : 0, 0);
+            lv_obj_set_style_border_color(id(sv_root), lv_color_hex(bc), 0); lv_obj_set_style_border_width(id(sv_root), place == 2 ? 8 : 0, 0);
+            ESP_LOGI("saver", "text %06X, shade %d %%, border %06X", (unsigned) look.text, look.shade, (unsigned) bc);
           }
   - id: ui_expert
     then:
@@ -2374,6 +2518,7 @@ script:
           static const std::string CHIP = nuweb::chip_text(), MEMORY = nuweb::memory_text();
           r.push_back({"Chip", CHIP});
           r.push_back({"Memory", MEMORY});
+          r.push_back({"Memory card", nusd::words()});
           snprintf(b, sizeof(b), "Sensirion SEN66, firmware %u.%u", nuweb::sen_major(sen), nuweb::sen_minor(sen));
           r.push_back({"Air sensor", b});
           r.push_back({"Sensor serial", nuweb::sen_serial(sen)[0] ? nuweb::sen_serial(sen) : "not read"});
@@ -2448,7 +2593,7 @@ script:
           static const char *const T[] = {"Forget Wi-Fi?", "Factory reset?", "Calibrate CO2?", "Relearn VOC and NOx?"};
           static const char *const X[] = {
             "The unit restarts and opens its setup hotspot, so you can join another network. Other settings stay. The graphs start again.",
-            "This erases the Wi-Fi network, the weather location, all settings and the Home Assistant link. The graphs start again. It cannot be undone.",
+            "This erases the Wi-Fi network, the weather location, all settings and the Home Assistant link. The graphs start again. Photos on a memory card stay. It cannot be undone.",
             "Only do this after the unit has stood in fresh outdoor air, or at an open window, for 5 minutes. The reading it has now becomes 420 ppm. It cannot be undone.",
             "The unit restarts. The sensor forgets what is normal for this room and learns it again. VOC and NOx read 100 and 1 at first and settle over the next hours."};
           static const char *const Y[] = {"Forget", "Reset", "Calibrate", "Relearn"};
@@ -2534,7 +2679,7 @@ script:
           int mode = id(theme_sel).active_index().value_or(0);    // 0 auto, 1 light, 2 dark
           bool clock_ok = id(sntp_time).now().is_valid() || id(rtc_time).now().is_valid();
           bool light = mode == 1 || (mode == 0 && clock_ok && !id(is_night).state);
-          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(ota_page)->obj, id(guide_page)->obj, id(expert_page)->obj, id(device_page)->obj, id(info_page)->obj};
+          lv_obj_t *pages[] = {id(splash_page)->obj, id(main_page)->obj, id(detail_page)->obj, id(settings_page)->obj, id(settings2_page)->obj, id(settings3_page)->obj, id(guide2_page)->obj, id(guide3_page)->obj, id(sizes_page)->obj, id(wifi_page)->obj, id(weather_page)->obj, id(confirm_page)->obj, id(ota_page)->obj, id(guide_page)->obj, id(expert_page)->obj, id(device_page)->obj, id(info_page)->obj};
           static bool ready = false;
           if (!ready) { for (auto *p : pages) theme_init(p); ready = true; }
           if (light == theme_light()) return;
@@ -2548,6 +2693,7 @@ script:
     mode: restart
     then:
       - lambda: |-
+          nudesk::Timed tm(nudesk::PF_UPDATE);
           id(apply_theme).execute();
           using namespace nudesk;
           float co2 = id(sen66_co2).state, voc = id(sen66_voc).state, nox = id(sen66_nox).state;
@@ -2558,15 +2704,17 @@ script:
           id(level) = l;
           // ring + level
           uint32_t col = l < 0 ? WARM_COL : LEVEL_COL[l];
-          lv_obj_set_style_arc_color(id(ring), th(col), LV_PART_INDICATOR);
+          arc_col(id(ring), th(col));
           lv_arc_set_value(id(ring), l < 0 ? 15 : 100 - l * 15);
           nudesk::set_text(id(lvl_lbl), l < 0 ? "Warming up" : LEVEL_SHORT[l]);
-          lv_obj_set_style_text_color(id(lvl_lbl), th(col), 0);
+          text_col(id(lvl_lbl), th(col));
           float ah = abs_hum(t, rh), dp = dew_point(t, rh);
           nudesk::set_text(id(lvl_sub), nuwx::line(l, driver(co2, voc, nox, pa), dp, ah, nuwx::get()));
           // tiles
           lv_obj_t *tile[] = {id(t0), id(t1), id(t2), id(t3), id(t4), id(t5), id(t6), id(t7)};
           lv_obj_t *val[] = {id(t0v), id(t1v), id(t2v), id(t3v), id(t4v), id(t5v), id(t6v), id(t7v)};
+          { float z[] = {id(pm_1_0).get_raw_state(), pm, id(pm_4_0).get_raw_state(), id(pm_10_0).get_raw_state()}; nudesk::pm_test(z, millis());     // v0.14.0: the size of most concern
+            pm = z[pm_lead()]; nudesk::set_text(id(t1n), SIZES[pm_lead()].name); }
           float v[] = {co2, pm, voc, nox, t, rh, ah, dp};
           for (int m = 0; m < M_N; m++) {
             char b[16];
@@ -2574,7 +2722,7 @@ script:
             nudesk::set_text(val[m], b);
             int ml = (m == M_PM) ? (isnan(pa) ? -1 : score_pm(pa)) : metric_level(m, v[m]);
             uint32_t bc = (ml < 0 ? 0x2A3445 : band_col(m, ml));
-            lv_obj_set_style_border_color(tile[m], th(bc), 0);
+            border_col(tile[m], th(bc));
           }
           nudesk::set_text(id(t4u), unit_text(M_TEMP, un));
           nudesk::set_text(id(t7u), unit_text(M_DP, un));
@@ -2596,6 +2744,7 @@ script:
             static const uint8_t SV_MIN[] = {0, 1, 5, 15, 30};
             uint32_t mins = SV_MIN[id(saver_sel).active_index().value_or(0) % 5];
             if (mins && id(wifi_page)->is_showing()) mins = std::max<uint32_t>(mins, 10);   // time to find the phone
+            if (!id(saver_page)->is_showing() && nupic::loaded()) nupic::unload();      // gives its 750 KB back
             if (id(saver_page)->is_showing()) id(ui_saver).execute();
             else if (mins && id(splash_done) && !id(ota_page)->is_showing() && !id(screen_dark) && !id(confirm_page)->is_showing() &&
                      lv_display_get_inactive_time(nullptr) >= mins * 60000UL) {
@@ -2614,12 +2763,14 @@ script:
           // detail page follows live values while open
           if (id(detail_page)->is_showing()) id(show_detail).execute();
           if (id(info_page)->is_showing()) id(ui_info).execute();
+          if (id(sizes_page)->is_showing()) id(ui_sizes).execute();
 
   - id: show_detail
     mode: restart
     then:
       - lambda: |-
           using namespace nudesk;
+          Timed tm(PF_DETAIL);
           int m = id(shown_metric);
           int un = id(units_sel).active_index().value_or(0);
           float cur[] = {id(sen66_co2).state, id(pm_2_5).state, id(sen66_voc).state,
@@ -2632,37 +2783,43 @@ script:
           nudesk::set_text(id(d_value), b);
           if (m == M_TEMP && !isnan(cur[m])) {
             float fl = feels_like(cur[M_TEMP], cur[M_HUM]);
-            snprintf(b, sizeof(b), "%s, feels like %.1f", unit_text(m, un), un ? fl : c_to_f(fl));
-          } else if (m == M_HUM) snprintf(b, sizeof(b), "%%, mold watch: %s (%.0f h damp)", MOLD_NAME[mold().level()], mold().hours());
-          else snprintf(b, sizeof(b), "%s", unit_text(m, un));
+            snprintf(b, sizeof(b), "Feels like %.1f %s", un ? fl : c_to_f(fl), unit_text(m, un));
+          } else if (m == M_HUM) snprintf(b, sizeof(b), "Mold watch: %s (%.0f h damp)", MOLD_NAME[mold().level()], mold().hours());
+          else snprintf(b, sizeof(b), "%s", m == M_TEMP || m == M_DP ? "" : unit_text(m, un));
           nudesk::set_text(id(d_unit), b);
+          // degrees and percent stand right behind the big number
+          bool deg = (m == M_TEMP || m == M_DP || m == M_HUM) && !isnan(cur[m]);
+          lv_obj_set_hidden(id(d_deg), !deg);
+          if (deg) { nudesk::set_text(id(d_deg), m == M_HUM ? "%" : unit_text(m, un));
+                     lv_obj_update_layout(id(d_value)); lv_obj_align_to(id(d_deg), id(d_value), LV_ALIGN_OUT_RIGHT_TOP, 8, 24); }
           int ml = (m == M_PM) ? (isnan(id(pm_aqi).state) ? -1 : score_pm(id(pm_aqi).state)) : metric_level(m, cur[m]);
           nudesk::set_text(id(d_level), ml < 0 ? "" : SCALE[m].s[ml].name);
-          lv_obj_set_style_text_color(id(d_level), th(ml < 0 ? 0xE6EDF3 : band_col(m, ml)), 0);
+          text_col(id(d_level), th(ml < 0 ? 0xE6EDF3 : band_col(m, ml)));
           nudesk::set_text(id(d_explain), SCALE[m].what);
+          lv_obj_set_hidden(id(d_explain), m == M_PM); lv_obj_set_hidden(id(d_sizes), m != M_PM);
+          if (m == M_PM) { float z[] = {id(pm_1_0).get_raw_state(), id(pm_2_5).state, id(pm_4_0).get_raw_state(), id(pm_10_0).get_raw_state()}; nudesk::pm_test(z, millis()); size_list(id(d_sizes), z, false); }
           scale_bar(id(d_bar), m, cur[m], un);
           // graph (v0.3.3): x = time, as far back as there is data (up to 24 h); gridlines + scale
+          // v0.15.1: only when the shown value, the minute, the units, the level or the theme changed
+          static std::string drawn; static int dk = -1;
+          int key = (((int) history().minutes * 16 + m) * 8 + ml + 1) * 4 + un * 2 + (theme_light() ? 1 : 0);
+          if (key != dk || drawn != lv_label_get_text(id(d_value))) {
+          dk = key; drawn = lv_label_get_text(id(d_value));
+          Timed tg(PF_GRAPH);
           auto &h = history();
           lv_obj_t *cv = id(d_graph);
           const int W = 440, H = 200, PT = 14, PB = 14;       // top/bottom room inside the canvas
           static float sv[History::COARSE + 1];
-          static lv_point_precise_t pts[History::COARSE + 1];
+          static float gy[W];
           int step = 1;
           int n = h.series(m, sv, 220, step);
           { int f0 = 0; while (f0 < n && isnan(sv[f0])) f0++;      // v0.6.0: start at the first real value, not at the warm-up gap
             if (f0 > 0 && f0 < n) { memmove(sv, sv + f0, sizeof(float) * (n - f0)); n -= f0; } else if (f0 >= n) n = 0; }
           if (!isnan(cur[m])) sv[n++] = cur[m];               // "now" at the right edge
-          lv_canvas_fill_bg(cv, th(0x0F1520), LV_OPA_COVER);
           float lo = INFINITY, hi = -INFINITY; int good = 0;
           for (int i = 0; i < n; i++) if (!isnan(sv[i])) { lo = std::min(lo, sv[i]); hi = std::max(hi, sv[i]); good++; }
-          auto PT2 = [](float x, float y) { lv_point_precise_t p; p.x = (lv_value_precise_t) lroundf(x); p.y = (lv_value_precise_t) lroundf(y); return p; };
-          lv_layer_t layer;
-          lv_canvas_init_layer(cv, &layer);
-          lv_draw_line_dsc_t gl; lv_draw_line_dsc_init(&gl);
-          gl.color = th(0x1E2735); gl.width = 1;
-          for (int g = 0; g < 3; g++) { int y = PT + g * (H - PT - PB) / 2; gl.p1 = PT2(0, y); gl.p2 = PT2(W - 1, y); lv_draw_line(&layer, &gl); }
           if (good < 2) {
-            lv_canvas_finish_layer(cv, &layer);
+            graph_draw(cv, nullptr, th(0x1E2735), th(0x0F1520), th(0x1E2735), PT, PB);
             nudesk::set_text(id(d_range), "The graph starts after two minutes");
             nudesk::set_text(id(g_hi), ""); nudesk::set_text(id(g_lo), ""); nudesk::set_text(id(g_t0), "");
           } else {
@@ -2673,27 +2830,12 @@ script:
             if (m != M_TEMP && m != M_DP && y0 < 0) { y1 -= y0; y0 = 0; }
             auto Y = [&](float x) { return (float) (PT + (y1 - x) / (y1 - y0) * (H - PT - PB)); };
             float span = (float) ((n - 1) * step);            // minutes from the oldest value to now
-            auto X = [&](int i) { return (float) ((W - 1) * (float) i / (float) (n - 1)); };
             uint32_t col = ml < 0 ? COMFORT_COL : band_col(m, ml);
-            // soft fill under the line
-            lv_draw_line_dsc_t fl; lv_draw_line_dsc_init(&fl);
-            fl.color = th(col); fl.opa = LV_OPA_20; fl.width = 1;
             for (int px = 0; px < W; px++) {
               float fi = (float) px / (W - 1) * (n - 1); int i0 = (int) fi; int i1 = std::min(i0 + 1, n - 1);
-              if (isnan(sv[i0]) || isnan(sv[i1])) continue;
-              float v = sv[i0] + (sv[i1] - sv[i0]) * (fi - i0);
-              fl.p1 = PT2(px, Y(v)); fl.p2 = PT2(px, H - 1); lv_draw_line(&layer, &fl);
+              gy[px] = isnan(sv[i0]) || isnan(sv[i1]) ? NAN : Y(sv[i0] + (sv[i1] - sv[i0]) * (fi - i0));
             }
-            lv_draw_line_dsc_t ld; lv_draw_line_dsc_init(&ld);
-            ld.color = th(col); ld.width = 3; ld.round_start = ld.round_end = 1;
-            int k = 0;
-            for (int i = 0; i < n; i++) {
-              if (isnan(sv[i])) { k = 0; continue; }
-              pts[k++] = PT2(X(i), Y(sv[i]));
-              if (k >= 2) { ld.p1 = pts[k - 2]; ld.p2 = pts[k - 1]; lv_draw_line(&layer, &ld); }
-            }
-            lv_canvas_finish_layer(cv, &layer);
-            lv_obj_invalidate(cv);
+            graph_draw(cv, gy, th(col), th(0x0F1520), th(0x1E2735), PT, PB);
             char lo_s[16], hi_s[16], t[48];
             fmt_value(hi_s, sizeof(hi_s), m, hi, un);
             fmt_value(lo_s, sizeof(lo_s), m, lo, un);
@@ -2707,8 +2849,14 @@ script:
             snprintf(b, sizeof(b), "Last %s: low %s, high %s %s", t, lo_s, hi_s, unit_text(m, un));
             nudesk::set_text(id(d_range), b);
           }
+          }
           if (!id(detail_page)->is_showing()) id(go_detail).execute();
 
+  - id: ui_sizes                       # v0.14.0: PM1, PM2.5, PM4, PM10 with their concern and sources
+    then:
+      - lambda: |-
+          float z[] = {id(pm_1_0).get_raw_state(), id(pm_2_5).state, id(pm_4_0).get_raw_state(), id(pm_10_0).get_raw_state()}; nudesk::pm_test(z, millis());
+          nudesk::size_list(id(z_list), z, true);
   - id: ui_info                        # the "What it means" page of the reading shown on the detail page
     then:
       - lambda: |-
@@ -2728,18 +2876,25 @@ script:
           nudesk::set_text(id(i_what), SCALE[m].what);
           scale_bar(id(i_bar), m, cur[m], un, 1);
           band_list(id(i_list), m, ml, un);
+  - id: ui_photo_night                 # v0.15.0: the switch and the night hours next to it
+    then:
+      - lambda: |-
+          if (id(saver_slide) & 16) lv_obj_add_state(id(s_pn), LV_STATE_CHECKED); else lv_obj_remove_state(id(s_pn), LV_STATE_CHECKED);
+          char b[64];
+          snprintf(b, sizeof(b), "Night hours: %s", nudesk::night_text(id(night_from).hour * 60 + id(night_from).minute, id(night_to).hour * 60 + id(night_to).minute, id(clock_sel).active_index().value_or(0) == 1).c_str()); nudesk::set_text(id(s_pnh), b);
   - id: ui_settings
     then:
+      - script.execute: ui_photo_night
       - lambda: |-
           lv_slider_set_value(id(s_bright), (int) id(day_bright).state, LV_ANIM_OFF);
           { char p[12]; snprintf(p, sizeof(p), "%.0f %%", id(day_bright).state); nudesk::set_text(id(s_bright_v), p); }
           lv_dropdown_set_selected(id(s_night)->obj, id(night_mode).active_index().value_or(0));
-          lv_dropdown_set_selected(id(s_hours)->obj, id(night_hours).active_index().value_or(1));
           lv_dropdown_set_selected(id(s_theme)->obj, id(theme_sel).active_index().value_or(0));
           bool h24 = id(clock_sel).active_index().value_or(0) == 1;
           static int shown24 = -1;
-          if (shown24 != (int) h24) { shown24 = h24; lv_dropdown_set_options(id(s_hours)->obj, nudesk::hours_options(h24).c_str()); }
-          lv_dropdown_set_selected(id(s_hours)->obj, id(night_hours).active_index().value_or(1));
+          if (shown24 != (int) h24) { shown24 = h24; auto o = nudesk::time_options(h24); lv_dropdown_set_options(id(s_nf)->obj, o.c_str()); lv_dropdown_set_options(id(s_nt)->obj, o.c_str()); }
+          lv_dropdown_set_selected(id(s_nf)->obj, id(night_from).hour * 2 + id(night_from).minute / 30);
+          lv_dropdown_set_selected(id(s_nt)->obj, id(night_to).hour * 2 + id(night_to).minute / 30);
           lv_dropdown_set_selected(id(s_units)->obj, id(units_sel).active_index().value_or(0));
           lv_dropdown_set_selected(id(s_clock)->obj, h24 ? 1 : 0);
           lv_dropdown_set_selected(id(s_saver)->obj, id(saver_sel).active_index().value_or(0));
@@ -2750,3 +2905,10 @@ script:
             snprintf(b, sizeof(b), "Nu-AQI Desk v${version}. Wi-Fi: %s signal. Hold this line for expert mode.", nuweb::wifi_word(id(wifi_rssi).state));
           else snprintf(b, sizeof(b), "Nu-AQI Desk v${version}. Hold this line for expert mode.");
           nudesk::set_text(id(s_info), b);
+          std::string ip = wifi::global_wifi_component->is_connected() ? id(ip_text).state : "";
+          size_t nc = nusd::count();
+          if (nc) snprintf(b, sizeof(b), "%u photo%s on the memory card. %s%s", (unsigned) nc, nc == 1 ? "" : "s",
+                           ip.empty() ? "Connect the unit to Wi-Fi to change them." : "Add or remove them in a browser at http://", ip.c_str());
+          else if (ip.empty()) snprintf(b, sizeof(b), "Connect the unit to Wi-Fi to add a photo from your phone or computer.");
+          else snprintf(b, sizeof(b), "%s http://%s in a browser, under Settings.", nupic::id() ? "Your photo is on. Change or remove it at" : "Add your own photo at", ip.c_str());
+          nudesk::set_text(id(s_pic), b);

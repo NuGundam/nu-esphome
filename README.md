@@ -134,7 +134,8 @@ in one sensor.
 A Sensirion SEN66 behind an Elecrow CrowPanel Advance 5" touch screen, used upright (480x800). It is
 made as a gift for a home without Home Assistant: it works alone, and Home Assistant can adopt it
 later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
-[`nu_weather.h`](nu_weather.h), [`nu_web.h`](nu_web.h), [`nu_web_page.h`](nu_web_page.h).
+[`nu_weather.h`](nu_weather.h), [`nu_web.h`](nu_web.h), [`nu_web_page.h`](nu_web_page.h),
+[`nu_pic.h`](nu_pic.h), [`nu_sd.h`](nu_sd.h).
 
 - A ring shows the worst of CO2, PM2.5, VOC and NOx; eight tiles add temperature, humidity,
   absolute humidity and dew point. Tap a tile or the ring for a 24-hour graph, the recommended
@@ -153,6 +154,18 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
   meaning, the recommended level and a note on the sensor, on the screen and on the web page. One
   table in `nu_desk.h` feeds both. The CO2, PM2.5 and NOx limits are stricter than before: CO2 is
   Moderate from 800 ppm, PM2.5 from 9 ug/m3 and NOx from an index of 10.
+- **Photo screensaver** (v0.12.0): add a photo on the web page and it is cropped to fit the screen
+  there. The unit picks light or dark text for the photo and moves the text to a calm part of it.
+- **Slideshow** (v0.13.0): with a FAT32 microSD card it holds up to 1000 photos, changed every 1, 5,
+  15 or 60 minutes or at each start, in order or shuffled. Set the board's function switch to
+  "TF Card" as printed on the board; the speaker cannot be used then. Tested with a 32 GB card on
+  one board. Taking the card out while it runs is untested. No photos are included here.
+- **Particle sizes** (v0.14.0): the PM2.5 page lists PM1, PM2.5, PM4 and PM10 with a scale, how much
+  each matters and what it comes from. The PM tile shows the size of most concern at the moment,
+  smoothed so it does not jump about. The rating still uses only PM2.5 and PM10; the PM1 and PM4
+  scales are estimates, as no official limits exist for homes.
+- **Night hours** (v0.16.0): any start and end time. They drive the dimming and the automatic theme,
+  and can hide the photos at night.
 - Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.

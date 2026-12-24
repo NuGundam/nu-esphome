@@ -61,7 +61,7 @@ static const Scale SCALE[M_ALL] = {
   {0, 80, 4, {{4.5f, 0x68D391, "Excellent", "very clean air"}, {9.0f, 0xF0C060, "Good", "EPA Good"},
     {35.4f, 0xF0A050, "Moderate", "EPA Moderate"}, {55.4f, 0xE87C6E, "Sensitive", "unhealthy for sensitive groups"},
     {80, 0xC084FC, "Unhealthy", "EPA Unhealthy, find the source"}},
-   "Fine particles from smoke, cooking, candles, dust and pollen. The rating averages the last hours, like the US EPA index.",
+   "Fine particles from smoke, cooking, candles and fine dust. The rating averages the last hours, like the US EPA index.",
    "Under 9 ug/m3 on average. WHO guideline: 15 over 24 hours, 5 over a year. Short cooking peaks are normal; run the range hood.", nullptr,
    "Sensirion SEN66 laser counter, about +/-(5 ug/m3 + 5 %). Fog or very damp air makes it read high."},
   {0, 500, 4, {{150, 0x68D391, "Excellent", "normal or below normal"}, {250, 0xF0C060, "Good", "some activity (cooking, people)"},
@@ -264,18 +264,22 @@ inline std::string clock_text(const esphome::ESPTime &t, bool ampm, bool h24 = f
   snprintf(b, sizeof(b), "%d:%02d%s", h, (int) t.minute, !ampm ? "" : t.hour < 12 ? " AM" : " PM");
   return b;
 }
-// night hours, in the clock's style (v0.6.0); the order matches the "Night Hours" select
-static const int8_t NIGHT_HOURS[5][2] = {{21, 7}, {22, 7}, {23, 7}, {22, 6}, {23, 8}};
-inline std::string hours_options(bool h24) {
-  std::string s; char b[32];
-  for (auto &p : NIGHT_HOURS) {
-    if (h24) snprintf(b, sizeof(b), "%02d:00-%02d:00", p[0], p[1]);
-    else snprintf(b, sizeof(b), "%d PM - %d AM", p[0] - 12, p[1]);
-    if (!s.empty()) s += '\n';
-    s += b;
-  }
+// night hours in the clock's style: "10 PM", "10:30 PM" or "22:30"; m = minutes after midnight (v0.16.0: any start and end)
+inline std::string time_text(int m, bool h24) {
+  char b[16]; int h = m / 60, h12 = h % 12 ? h % 12 : 12;
+  if (h24) snprintf(b, sizeof(b), "%02d:%02d", h, m % 60);
+  else if (m % 60) snprintf(b, sizeof(b), "%d:%02d %s", h12, m % 60, h < 12 ? "AM" : "PM");
+  else snprintf(b, sizeof(b), "%d %s", h12, h < 12 ? "AM" : "PM");
+  return b;
+}
+inline std::string time_options(bool h24) {                // every half hour of the day
+  std::string s;
+  for (int i = 0; i < 48; i++) { if (i) s += '\n'; s += time_text(i * 30, h24); }
   return s;
 }
+inline std::string night_text(int from, int to, bool h24) { return from == to ? "off" : time_text(from, h24) + " - " + time_text(to, h24); }
+inline bool in_night(int now, int from, int to) { return from <= to ? now >= from && now < to : now >= from || now < to; }    // same start and end = no night
+
 // only touch a label when its text changes: no redraw and no allocation otherwise
 inline void set_text(lv_obj_t *o, const char *t) { if (strcmp(lv_label_get_text(o), t) != 0) lv_label_set_text(o, t); }
 inline std::string date_text(const esphome::ESPTime &t) {
@@ -346,6 +350,52 @@ struct History {
   }
 };
 inline History &history() { static History h; return h; }
+
+// ---- stopwatch (v0.15.1): longest run of each job in ms since boot or since POST /set?k=perf ----
+enum { PF_UPDATE, PF_DETAIL, PF_GRAPH, PF_SAVER, PF_STATE, PF_N };
+inline uint32_t *perf() { static uint32_t us[PF_N] = {0}; return us; }
+struct Timed {
+  int i; uint32_t t0;
+  explicit Timed(int i) : i(i), t0(micros()) {}
+  ~Timed() { uint32_t d = micros() - t0; if (d > perf()[i]) perf()[i] = d; }
+};
+
+// set a colour only when it is another one: LVGL redraws the object at every set, changed or not
+inline void border_col(lv_obj_t *o, lv_color_t c) { if (!lv_color_eq(lv_obj_get_style_border_color(o, LV_PART_MAIN), c)) lv_obj_set_style_border_color(o, c, 0); }
+inline void text_col(lv_obj_t *o, lv_color_t c) { if (!lv_color_eq(lv_obj_get_style_text_color(o, LV_PART_MAIN), c)) lv_obj_set_style_text_color(o, c, 0); }
+inline void arc_col(lv_obj_t *o, lv_color_t c) { if (!lv_color_eq(lv_obj_get_style_arc_color(o, LV_PART_INDICATOR), c)) lv_obj_set_style_arc_color(o, c, LV_PART_INDICATOR); }
+
+// ---- the 24 h graph (v0.15.1): written straight into the canvas instead of about 600 line objects.
+// y[x] = height of the curve in each column, NAN = no data; nullptr = only the grid.
+inline void graph_draw(lv_obj_t *cv, const float *y, lv_color_t col, lv_color_t bg, lv_color_t grid, int pt, int pb) {
+  lv_draw_buf_t *d = lv_canvas_get_draw_buf(cv);
+  if (d == nullptr || d->data == nullptr || d->header.cf != LV_COLOR_FORMAT_RGB565) return;
+  const int W = std::min<int>(d->header.w, 480), H = d->header.h;
+  auto mix = [](uint16_t b, uint16_t f, int a) -> uint16_t {              // a = 0..255
+    int r = b >> 11, g = b >> 5 & 63, u = b & 31;
+    r += ((f >> 11) - r) * a / 255; g += ((f >> 5 & 63) - g) * a / 255; u += ((f & 31) - u) * a / 255;
+    return (uint16_t) (r << 11 | g << 5 | u);
+  };
+  uint16_t b0 = lv_color_to_u16(bg), g0 = lv_color_to_u16(grid), f0 = lv_color_to_u16(col), b1 = mix(b0, f0, 51), g1 = mix(g0, f0, 51);
+  static float top[480], bot[480];                                        // the line's upper and lower edge in each column
+  for (int x = 0; x < W; x++) {
+    top[x] = bot[x] = NAN;
+    if (y == nullptr || std::isnan(y[x])) continue;
+    float l = x > 0 && !std::isnan(y[x - 1]) ? (y[x] + y[x - 1]) / 2 : y[x], r = x + 1 < W && !std::isnan(y[x + 1]) ? (y[x] + y[x + 1]) / 2 : y[x];
+    top[x] = std::min({l, y[x], r}) - 1.0f; bot[x] = std::max({l, y[x], r}) + 2.0f;
+  }
+  for (int r = 0; r < H; r++) {
+    uint16_t *p = (uint16_t *) (d->data + r * d->header.stride);
+    bool gl = r == pt || r == pt + (H - pt - pb) / 2 || r == H - pb;
+    for (int x = 0; x < W; x++) {
+      if (std::isnan(top[x]) || r + 1 <= top[x]) { p[x] = gl ? g0 : b0; continue; }
+      float cov = std::min(r + 1.0f, bot[x]) - std::max((float) r, top[x]);
+      uint16_t under = r + 0.5f > (top[x] + bot[x]) / 2 ? (gl ? g1 : b1) : (gl ? g0 : b0);
+      p[x] = cov <= 0 ? under : cov >= 1 ? f0 : mix(under, f0, (int) (cov * 255));
+    }
+  }
+  lv_obj_invalidate(cv);
+}
 
 inline float c_to_f(float c) { return c * 9.0f / 5.0f + 32.0f; }
 
@@ -492,6 +542,120 @@ inline void band_list(lv_obj_t *box, int m, int band, int un) {
   y += text(0, y, 432, &lv_font_montserrat_14, 0x8B98A9, "SENSOR") + 2;
   text(0, y, 432, &lv_font_montserrat_18, 0xB8C2CF, s.sensor);
 }
+// ---- particle sizes (v0.14.0). Each number includes the smaller sizes. "Concern" is about the size itself, not the amount now.
+struct Size { const char *name, *concern; const char *why, *from; };
+static const Size SIZES[4] = {
+  {"PM1", "Highest", "Goes deepest into the lungs; the finest can reach the blood. No official limit.",
+   "smoke, frying, candles, vaping, car exhaust"},
+  {"PM2.5", "High", "Reaches deep into the lungs, linked to heart and lung disease. US limit: 35 over a day.",
+   "all of the above, wildfire haze, the finest dust"},
+  {"PM4", "Medium", "Reaches the smaller airways. No limit for homes.",
+   "vacuuming, dust, mold spores, pet dander"},
+  {"PM10", "Lower", "Mostly stops in the nose and throat; can set off asthma and allergies. US limit: 150 over a day.",
+   "house dust, lint, mold spores, dust mites"},
+};
+static const char *const SIZES_NOTE = "Scales are for a whole day; short peaks matter less. Those for PM1 and PM4 are estimates. "
+  "Each number includes the smaller sizes. Most pollen is too big to count.";
+// where Excellent, Good, Moderate and Sensitive end: EPA AQI 25, 50, 100, 150 for PM2.5 and PM10; PM1 and PM4 are estimates
+static const float SIZE_EDGE[4][4] = {{3.5f, 7, 28, 44}, {4.5f, 9, 35, 55}, {12, 23, 90, 140}, {27, 54, 154, 254}};
+inline int size_band(int i, float v) { int b = 0; while (b < 4 && v > SIZE_EDGE[i][b]) b++; return b; }
+inline float size_pos(int i, float v) {                    // 0 .. 1 along a bar of five equal parts
+  int b = size_band(i, v); const float *e = SIZE_EDGE[i];
+  float a = b ? e[b - 1] : 0, z = b < 4 ? e[b] : 2 * e[3] - e[2], f = (v - a) / (z - a);
+  return (b + (f < 0 ? 0 : f > 1 ? 1 : f)) / 5;
+}
+// which size the PM tile shows: each reading as a share of its limit (EPA 24 h for PM2.5 and PM10, own estimates for PM1
+// and PM4). Tuned with pm_tile_simulation.py on real and made-up air, 2026-12-23: readings smoothed over 45 s; it only
+// chooses while the particles are above "Good" (PM2.5 9, PM10 30); a size must lead by 15 % for 45 s and then stays at
+// least 5 minutes; back to PM2.5 after 10 minutes of clean air (PM2.5 under 5, PM10 under 20).
+// The lead must stay under 20 %: PM1 is never more than PM2.5, so 28 : 35 leaves it at most 25 % ahead.
+static const float SIZE_LIMIT[4] = {28, 35, 90, 150};
+inline int &pm_lead() { static int l = 1; return l; }
+inline void lead_update(const float *v, uint32_t ms) {
+  static float a[4]; static bool have = false, moved = false;
+  static uint32_t last = 0, dirty = 0, since = 0, sw = 0; static int cand = 1;
+  for (int i = 0; i < 4; i++) if (std::isnan(v[i])) return;
+  if (!have) { have = true; for (int i = 0; i < 4; i++) a[i] = v[i]; }
+  else { float k = 1 - expf(-(float) (ms - last) / 45000.0f); for (int i = 0; i < 4; i++) a[i] += (v[i] - a[i]) * k; }
+  last = ms;
+  if (a[1] >= 5 || a[3] >= 20) dirty = ms;
+  int &cur = pm_lead(), best = cur;
+  auto w = [&](int i) { return a[i] / SIZE_LIMIT[i]; };
+  if (a[1] >= 9 || a[3] >= 30) { for (int i = 0; i < 4; i++) if (i != best && w(i) > w(best) && w(i) > w(cur) * 1.15f) best = i; }
+  else if (ms - dirty >= 600000) best = 1;
+  if (best == cur) { cand = cur; return; }
+  if (best != cand) { cand = best; since = ms; return; }
+  if (ms - since >= 45000 && (!moved || ms - sw >= 300000)) { cur = best; sw = ms; moved = true; }
+}
+// test hook (POST /set?k=pzt&v=a_b_c_d): pretend sizes for 4 minutes, for the tile and the size list only, never the rating
+inline uint32_t &night_test() { static uint32_t t = 0; return t; }     // POST /set?k=nightt&v=1: photos act as if it were night, 4 minutes
+struct Fake { float v[4]; uint32_t at = 0; };
+inline Fake &pm_fake() { static Fake f; return f; }
+inline void pm_test(float *z, uint32_t ms) { Fake &f = pm_fake(); if (f.at && ms - f.at < 240000) for (int i = 0; i < 4; i++) z[i] = f.v[i]; else f.at = 0; }
+// what the mix points to, from PM2.5 as a share of PM10
+inline const char *size_mix(const float *v) {
+  if (std::isnan(v[1]) || std::isnan(v[3])) return "The sensor is starting.";
+  if (v[3] < 8) return "Now: very little of any size in the air.";
+  float r = v[1] / v[3];
+  return r >= 0.7f ? "Now: mostly fine, like smoke or cooking."
+       : r <= 0.45f ? "Now: mostly coarse, like stirred-up dust."
+                    : "Now: a mix of fine particles and dust.";
+}
+// full = the page with reasons and sources (432 wide), else the row of four on the graph page (444 x 90)
+inline void size_list(lv_obj_t *box, const float *v, bool full) {
+  static int keys[2] = {-1, -1}; static lv_obj_t *val[2][4], *mark[4], *mix = nullptr, *mix0 = nullptr;
+  int k = theme_light() ? 1 : 0;
+  auto text = [&](int x, int y, int w, const lv_font_t *f, lv_color_t c, const char *t, lv_text_align_t al = LV_TEXT_ALIGN_LEFT) {
+    lv_obj_t *o = lv_label_create(box);
+    lv_obj_set_pos(o, x, y); lv_obj_set_width(o, w); lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_WRAP); lv_obj_set_style_text_align(o, al, 0);
+    lv_obj_set_style_text_font(o, f, 0); lv_obj_set_style_text_color(o, c, 0); lv_label_set_text(o, t);
+    return o;
+  };
+  if (k != keys[full]) {
+    keys[full] = k; lv_obj_clean(box);
+    if (full) {
+      mix = text(0, 0, 432, &lv_font_montserrat_18, th(0xE6EDF3), "");
+      for (int b = 0; b < 5; b++) text(b * 87, 32, 84, &lv_font_montserrat_14, th(band_col(M_PM, b)), SCALE[M_PM].s[b].name, LV_TEXT_ALIGN_CENTER);
+      int y = 56;
+      for (int i = 0; i < 4; i++) {
+        const Size &s = SIZES[i]; char b[40], f[120];
+        text(0, y, 110, &lv_font_montserrat_28, th(0xE6EDF3), s.name);
+        snprintf(b, sizeof(b), "Concern: %s", s.concern); text(116, y + 9, 180, &lv_font_montserrat_16, th(0x8B98A9), b);
+        val[1][i] = text(292, y + 5, 140, &lv_font_montserrat_22, th(0xE6EDF3), "", LV_TEXT_ALIGN_RIGHT);
+        y += 38;
+        for (int k = 0; k < 5; k++) {                      // the scale: five equal parts, so every number is readable
+          lv_obj_t *p = lv_obj_create(box); lv_obj_remove_style_all(p);
+          lv_obj_set_pos(p, k * 87, y + 4); lv_obj_set_size(p, 84, 10); lv_obj_set_style_radius(p, 3, 0);
+          lv_obj_set_style_bg_color(p, lv_color_hex(band_col(M_PM, k)), 0); lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+          if (k == 4) break;
+          char n[12]; snprintf(n, sizeof(n), "%g", SIZE_EDGE[i][k]);
+          text(k * 87 + 65, y + 18, 42, &lv_font_montserrat_14, th(0x8B98A9), n, LV_TEXT_ALIGN_CENTER);
+        }
+        mark[i] = lv_obj_create(box); lv_obj_remove_style_all(mark[i]); lv_obj_set_size(mark[i], 4, 18); lv_obj_set_pos(mark[i], 0, y);
+        lv_obj_set_style_radius(mark[i], 2, 0); lv_obj_set_style_bg_color(mark[i], th(0xE6EDF3), 0); lv_obj_set_style_bg_opa(mark[i], LV_OPA_COVER, 0);
+        y += 37;
+        lv_obj_t *o = text(0, y, 432, &lv_font_montserrat_16, th(0xB8C2CF), s.why); lv_obj_update_layout(o); y += lv_obj_get_height(o) + 3;
+        snprintf(f, sizeof(f), "From: %s", s.from);
+        o = text(0, y, 432, &lv_font_montserrat_16, th(0x8B98A9), f); lv_obj_update_layout(o); y += lv_obj_get_height(o) + 9;
+      }
+      text(0, y, 432, &lv_font_montserrat_16, th(0x8B98A9), SIZES_NOTE);
+    } else {
+      mix0 = text(12, 7, 424, &lv_font_montserrat_16, th(0x8B98A9), "");
+      for (int i = 0; i < 4; i++) {
+        text(4 + i * 109, 31, 109, &lv_font_montserrat_16, th(0x8B98A9), SIZES[i].name, LV_TEXT_ALIGN_CENTER);
+        val[0][i] = text(4 + i * 109, 53, 109, &lv_font_montserrat_24, th(0xE6EDF3), "", LV_TEXT_ALIGN_CENTER);
+      }
+    }
+  }
+  for (int i = 0; i < 4; i++) {
+    char b[24]; if (std::isnan(v[i])) snprintf(b, sizeof(b), "--"); else snprintf(b, sizeof(b), full ? "%.*f ug/m3" : "%.*f", v[i] >= 99.95f ? 0 : 1, v[i]);   // no decimal from 100 up: it must fit one line
+    set_text(val[full][i], b);
+    lv_obj_set_style_text_color(val[full][i], th(std::isnan(v[i]) ? 0xE6EDF3 : band_col(M_PM, size_band(i, v[i]))), 0);
+    if (full) { lv_obj_set_hidden(mark[i], std::isnan(v[i])); if (!std::isnan(v[i])) lv_obj_set_x(mark[i], (int) lroundf(size_pos(i, v[i]) * 428)); }
+  }
+  if (full) set_text(mix, size_mix(v));
+  else { char b[64]; snprintf(b, sizeof(b), "Matters most now: %s. Tap for sources >", SIZES[pm_lead()].name); set_text(mix0, b); }
+}
 // the same table for the browser page (GET /scale): b = [end, dark colour, light colour, name, note]
 inline std::string scale_json() {
   std::string s = "["; char b[64];
@@ -504,7 +668,17 @@ inline std::string scale_json() {
       snprintf(b, sizeof(b), "%s[%g,%u,%u,", i ? "," : "", c.s[i].to, (unsigned) c.s[i].col, (unsigned) swap_col(c.s[i].col, true)); s += b;
       q(c.s[i].name); s += ','; q(c.s[i].note); s += ']';
     }
-    s += "]}";
+    s += "]";
+    if (m == M_PM) {
+      s += ",\"pn\":"; q(SIZES_NOTE); s += ",\"pm\":[";
+      for (int i = 0; i < 4; i++) {
+        const Size &z = SIZES[i]; s += i ? ",[" : "["; q(z.name); s += ','; q(z.concern);
+        s += ','; q(z.why); s += ','; q(z.from);
+        snprintf(b, sizeof(b), ",[%g,%g,%g,%g]]", SIZE_EDGE[i][0], SIZE_EDGE[i][1], SIZE_EDGE[i][2], SIZE_EDGE[i][3]); s += b;
+      }
+      s += ']';
+    }
+    s += '}';
   }
   return s + "]";
 }

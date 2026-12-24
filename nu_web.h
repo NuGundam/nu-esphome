@@ -5,10 +5,14 @@
 //   GET  /firmware the update page; it sends the file to ESPHome's own POST /update
 //   While the setup hotspot is open every other GET gets the Wi-Fi set-up page (web/setup.html).
 //   GET  /device   hardware and network details for expert mode, JSON [[name, value], ...] (every 10 s)
+//   GET  /pic      the screensaver picture (JPEG); POST /pic sends a new one (multipart, see nu_pic.h)
+//            ?f=<n> = photo n on the memory card, POST ?f=new adds one there
+//   GET  /pics     the memory card and its photo numbers, JSON; POST /pics?del=<n|all> removes them
 //   POST /set?k=<key>&v=<value>   change a setting; applied in the main loop
 // The web server runs in its own task, so it never touches entities or LVGL: it only copies
 // strings built by the main loop, and queues setting changes for the main loop to apply.
 #pragma once
+#include <esp_wifi.h>
 #include <array>
 #include <atomic>
 #include <deque>
@@ -19,6 +23,7 @@
 #include "esphome/components/captive_portal/captive_portal.h"
 #endif
 #include "nu_web_page.h"
+#include "nu_pic.h"
 #include "nvs.h"
 #include "esphome/core/preferences.h"
 #include "esp_chip_info.h"
@@ -41,6 +46,7 @@ struct Shared {
   std::string version;                                  // set once at boot
   std::atomic<int> join{0};                             // Wi-Fi set-up: 0 nothing sent, 1 joining, 2 failed, 3 connected
   std::atomic<uint32_t> join_at{0};
+  std::atomic<uint32_t> used{0};                        // v0.15.1: last request, for Wi-Fi power saving
   const uint8_t *fb = nullptr; size_t fb_len = 0;       // the screen's frame buffer, for GET /shot
   std::deque<std::pair<std::string, std::string>> q;   // pending setting changes
 };
@@ -57,6 +63,12 @@ inline bool pop(std::string &k, std::string &v) {
   return true;
 }
 
+// v0.15.1: power saving makes the page wait for the router's next beacon; off while somebody uses the page (main loop, every 2 s)
+inline void wifi_speed() {
+  uint32_t u = sh().used; wifi_ps_type_t want = u && millis() - u < 60000UL ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM, is;
+  if (esp_wifi_get_ps(&is) == ESP_OK && is != want) esp_wifi_set_ps(want);
+}
+
 class Handler : public AsyncWebHandler {
  public:
   bool canHandle(AsyncWebServerRequest *req) const override {
@@ -67,9 +79,17 @@ class Handler : public AsyncWebHandler {
     std::array<char, AsyncWebServerRequest::URL_BUF_SIZE> b;
     StringRef u = req->url_to(b);
     return u == "/" || u == "/state" || u == "/history" || u == "/set" || u == "/scale" || u == "/shot" || u == "/device" ||
-           u == "/firmware" || u == "/fw-version" || u == "/setup" || u == "/setup-state";
+           u == "/pic" || u == "/pics" || u == "/firmware" || u == "/fw-version" || u == "/setup" || u == "/setup-state";
+  }
+  void handleUpload(AsyncWebServerRequest *req, const std::string &, size_t index, uint8_t *data, size_t len, bool final) override {
+    std::array<char, AsyncWebServerRequest::URL_BUF_SIZE> b;
+    if (req->url_to(b) != "/pic") return;
+    int to = -1;
+    if (index == 0 && data == nullptr && !final) { std::string f = req->arg("f"); to = f.empty() ? -1 : std::max(0, atoi(f.c_str())); }
+    nupic::upload(req->hasHeader("X-Nu"), to, index, data, len, final);
   }
   void handleRequest(AsyncWebServerRequest *req) override {
+    sh().used = millis() | 1;
     std::array<char, AsyncWebServerRequest::URL_BUF_SIZE> b;
     StringRef u = req->url_to(b);
     if (u == "/firmware") { page_(req, FIRMWARE, sizeof(FIRMWARE) - 1); return; }
@@ -102,6 +122,34 @@ class Handler : public AsyncWebHandler {
       if ((k == "reset" || k == "cal") && !req->hasHeader("X-Nu")) { req->send(403, "text/plain", "not from the unit's page"); return; }
       { std::lock_guard<std::mutex> l(sh().mu); if (sh().q.size() < 16) sh().q.emplace_back(k, v); }
       req->send(200, "text/plain", "ok");
+      return;
+    }
+    if (u == "/pic") {
+      if (req->method() == HTTP_POST) {
+        int c = nupic::up().code; std::string m = nupic::up().msg;
+        nupic::up() = nupic::Up();
+        req->send(c, "text/plain", m.c_str()); return;
+      }
+      size_t n = 0; std::string f = req->arg("f"); uint8_t *p = f.empty() ? nupic::read(n) : nusd::read(atoi(f.c_str()), n);
+      if (p == nullptr) { req->send(404, "text/plain", "no picture"); return; }
+      auto *r = req->beginResponse(200, "image/jpeg", p, n);
+      r->addHeader("Cache-Control", "no-store");
+      req->send(r);                       // sent before it returns
+      heap_caps_free(p);
+      return;
+    }
+    if (u == "/pics") {
+      if (req->method() == HTTP_POST) {
+        std::string d = req->arg("del");
+        if (!req->hasHeader("X-Nu")) { req->send(403, "text/plain", "Not from the unit's page."); return; }
+        if (d != "all" && atoi(d.c_str()) < 1) { req->send(400, "text/plain", "Which photo?"); return; }
+        esp_err_t e = nusd::remove(d == "all" ? 0 : atoi(d.c_str()));
+        req->send(e == ESP_OK ? 200 : 500, "text/plain", e == ESP_OK ? "ok" : "The memory card could not be changed."); return;
+      }
+      nusd::probe();                      // a card may have been put in
+      auto *r = req->beginResponse(200, "application/json", nusd::json());
+      r->addHeader("Cache-Control", "no-store");
+      req->send(r);
       return;
     }
     if (u == "/shot") {                   // what the screen shows now: 800 x 480, RGB565, as the panel is mounted
