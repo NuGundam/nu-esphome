@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.19.1"
+  version: "0.19.2"
   setup_ssid: "Nu-AQI-Setup"       # v0.18.0: the unit adds the end of its MAC address: Nu-AQI-Setup-B2C3
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"

@@ -211,14 +211,16 @@ const top=all[0],near=p=>p.timezone==TZ?0:p==top?1:INUS&&p.country_code=='US'?2:
 all=all.filter(p=>!(us.length&&p.country_code=='US')).map((p,i)=>[near(p),i,p]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2]);
 return all.concat(us).slice(0,6);
 }
+let FN=0;
+$('wq').addEventListener('input',()=>{FN++;$('wr').textContent=''});      // the list belongs to the text it was made for
 async function find(){
-const q=$('wq').value.trim(),r=$('wr');if(!q)return;r.textContent='Searching';
+const q=$('wq').value.trim(),r=$('wr'),n=++FN;r.textContent='';if(!q)return;r.textContent='Searching';
 const use=p=>{const nm=(p.name+(p.admin1?', '+p.admin1:'')).normalize('NFD').replace(/[^\x20-\x7e]/g,'').slice(0,45)||'My location';
 $('wq').value='';setk('loc',p.latitude.toFixed(2)+','+p.longitude.toFixed(2)+','+nm);setTimeout(poll,2500);r.textContent='Location set to '+nm+'.';setTimeout(()=>{if(/^Location set/.test(r.textContent))r.textContent=''},6000)};
-try{const l=await places(q),us=/^\d{5}(-\d{4})?$/.test(q);
+try{const l=await places(q);if(n!=FN)return;const us=/^\d{5}(-\d{4})?$/.test(q);
 r.textContent=!l.length?(us?'This ZIP code was not found. Type the city name instead.':'Nothing found. Try the city name only, without the state.'):us&&INUS&&!l.some(p=>p.country_code=='US')?'This US ZIP code was not found. Type the city name, or pick a place in another country:':'Click a place to use it:';
 l.forEach(p=>{const b=document.createElement('button');b.textContent=[p.name,p.admin1,p.country].filter(Boolean).join(', ');b.onclick=()=>use(p);r.appendChild(b)})}
-catch(e){r.textContent='The search needs internet on this phone or computer. Check the connection and try again.'}
+catch(e){if(n==FN)r.textContent='The search needs internet on this phone or computer. Check the connection and try again.'}
 }
 let NM='';
 async function name(){busy.nm=1;const v=$('nm').value.trim();$('nm').value=v;let ok=false;try{ok=(await fetch('/set?k=name&v='+encodeURIComponent(v),{method:'POST'})).ok}catch(e){}$('nmb').textContent=ok?'Saved':'Not saved';if(ok)NM=v;setTimeout(()=>{busy.nm=0;$('nmb').textContent='Save';poll()},2500)}
@@ -273,7 +275,7 @@ if(!last){const t=document.createElement('span');t.style.left=z+'%';t.textConten
 const cur=S?S.m[sel]:null;if(cur!=null){const m=document.createElement('b');m.style.left=P(cur)+'%';b.appendChild(m)}
 bands(s);
 }
-$('wb').onclick=find;$('wq').onkeydown=e=>{if(e.key=='Enter')find()};$('wf').onclick=()=>{setk('loc','');setTimeout(poll,2500)};
+$('wb').onclick=find;$('wq').onkeydown=e=>{if(e.key=='Enter')find()};$('wf').onclick=()=>{FN++;$('wq').value=$('wr').textContent='';setk('loc','');setTimeout(poll,2500)};
 function span(min){return min<90?Math.round(min)+' min':Math.round(min/60)+' h'}
 function graph(){
 const g=$('gsvg');let ex=SC&&SC[sel]?U(SC[sel].w):'';
