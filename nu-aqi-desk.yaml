@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.18.0"
+  version: "0.19.1"
   setup_ssid: "Nu-AQI-Setup"       # v0.18.0: the unit adds the end of its MAC address: Nu-AQI-Setup-B2C3
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
@@ -267,7 +267,7 @@ globals:
   - id: saver_new
     type: bool
     initial_value: 'false'
-  - id: ask_reset             # 1 = forget Wi-Fi, 2 = factory reset (confirm page / browser page)
+  - id: ask_reset             # 1 = forget Wi-Fi, 2 = factory reset, photos kept, 3 = CO2, 4 = VOC/NOx, 5 = factory reset + delete the photos
     type: int
     initial_value: '0'
   - id: rtc_kept_time         # the RTC held the time over the power-off (coin cell fitted)
@@ -1598,8 +1598,15 @@ lvgl:
       text_color: 0xE6EDF3
       scrollable: false
       widgets:
-        - label: { id: cf_title, x: 28, y: 220, width: 424, long_mode: WRAP, text_font: montserrat_32, text: "" }
-        - label: { id: cf_text, x: 28, y: 290, width: 424, long_mode: WRAP, text_font: montserrat_20, text_color: 0xB8C2CF, text: "" }
+        - label: { id: cf_title, x: 28, y: 150, width: 424, long_mode: WRAP, text_font: montserrat_32, text: "" }
+        - label: { id: cf_text, x: 28, y: 215, width: 424, long_mode: WRAP, text_font: montserrat_20, text_color: 0xB8C2CF, text: "" }
+        - label: { id: cf_kl, x: 28, y: 412, width: 330, text: "Keep the photos" }
+        - switch:
+            id: cf_ks
+            x: 372
+            y: 406
+            width: 80
+            height: 40
         - button:
             id: cf_no
             x: 28
@@ -1623,6 +1630,7 @@ lvgl:
             widgets:
               - label: { id: cf_yes_l, align: CENTER, text_font: montserrat_24, text_color: 0xE74C3C, text: "" }
             on_click:
+              - lambda: 'if (id(ask_reset) == 2 && nupic::any() && !lv_obj_has_state(id(cf_ks), LV_STATE_CHECKED)) id(ask_reset) = 5;'
               - script.execute: do_reset
 
     # ---------------- what the unit watches (v0.7.0; v0.8.0: three pages) ----------------
@@ -2161,7 +2169,8 @@ interval:
             else if ((k == "nf" || k == "nt") && n >= 0 && n < 1440) {          // minutes after midnight
               auto c = k == "nf" ? id(night_from).make_call() : id(night_to).make_call(); c.set_time(n / 60, n % 60, 0); c.perform(); }
             else if (k == "reset") {              // the page asks first; nu_web.h checks it came from our own page
-              if (v == "wifi" || v == "all") { id(ask_reset) = v == "all" ? 2 : 1; id(do_reset).execute(); }
+              if (v == "wifi" || v == "all" || v == "keep" || v == "wipe") {      // "all" = a page from before v0.19.0, which said the photos stay
+                id(ask_reset) = v == "wifi" ? 1 : v == "wipe" ? 5 : 2; id(do_reset).execute(); }
             }
             else if (k == "loc") nuwx::set_loc(v);
             else if (k == "clock") pick(id(clock_sel));
@@ -2634,7 +2643,7 @@ script:
           static const char *const T[] = {"Forget Wi-Fi?", "Factory reset?", "Calibrate CO2?", "Relearn VOC and NOx?"};
           static const char *const X[] = {
             "The unit restarts and opens its setup hotspot, so you can join another network. Other settings stay. The graphs start again.",
-            "This erases the Wi-Fi network, the weather location, all settings, the unit's name and the Home Assistant link. The graphs start again. Photos on a memory card stay. It cannot be undone.",
+            "This erases the Wi-Fi network, the weather location, all settings, the unit's name and the Home Assistant link. The graphs start again. It cannot be undone.",
             "Only do this after the unit has stood in fresh outdoor air, or at an open window, for 5 minutes. The reading it has now becomes 420 ppm. It cannot be undone.",
             "The unit restarts. The sensor forgets what is normal for this room and learns it again. VOC and NOx read 100 and 1 at first and settle over the next hours."};
           static const char *const Y[] = {"Forget", "Reset", "Calibrate", "Relearn"};
@@ -2642,18 +2651,40 @@ script:
           nudesk::set_text(id(cf_title), T[w - 1]);
           nudesk::set_text(id(cf_text), X[w - 1]);
           nudesk::set_text(id(cf_yes_l), Y[w - 1]);
+          bool ph = w == 2 && nupic::any();
+          for (lv_obj_t *o : {(lv_obj_t *) id(cf_kl), (lv_obj_t *) id(cf_ks)}) { if (ph) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); }
+          lv_obj_add_state(id(cf_ks), LV_STATE_CHECKED);            // keeping them is the default, every time
+          for (lv_obj_t *o : {(lv_obj_t *) id(cf_no), (lv_obj_t *) id(cf_yes)}) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+  - id: wipe_reset                     # v0.19.0: the photos first; if that fails nothing is reset
+    mode: single
+    then:
+      - lambda: |-
+          nudesk::set_text(id(cf_title), "Factory reset"); nudesk::set_text(id(cf_text), "Deleting the photos. This can take a minute.");
+          for (lv_obj_t *o : {(lv_obj_t *) id(cf_kl), (lv_obj_t *) id(cf_ks), (lv_obj_t *) id(cf_no), (lv_obj_t *) id(cf_yes)}) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+          id(lv).show_page(id(confirm_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
+          nusd::wipe();
+      - wait_until:
+          condition:
+            lambda: 'return nusd::wiped() != 1;'
+          timeout: 180s
+      - lambda: |-
+          if (nusd::wiped() == 2) { ESP_LOGW("reset", "factory reset, photos deleted"); id(factory_reset_btn).press(); return; }
+          ESP_LOGW("reset", "photos could not be deleted, no reset");
+          nudesk::set_text(id(cf_title), "Not reset"); nudesk::set_text(id(cf_text), "The photos on the memory card could not be deleted, so nothing was reset. Check the card, or choose to keep the photos.");
+          lv_obj_remove_flag(id(cf_no), LV_OBJ_FLAG_HIDDEN);
   - id: do_reset
     mode: single
     then:
       - delay: 1s                          # let the browser get its answer
       - lambda: |-
           int what = id(ask_reset); id(ask_reset) = 0;
-          if (what == 1 || what == 2) id(wifi_offered) = false;       // offer the Wi-Fi page again
+          if (what == 1) id(wifi_offered) = false;       // offer the Wi-Fi page again
           if (what == 3 || what == 4) {
             if (what == 3) id(co2_cal).execute(420.0f); else id(gas_relearn).execute();
             id(ui_expert).execute(); id(lv).show_page(id(expert_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
           }
-          else if (what == 2) { ESP_LOGW("reset", "factory reset"); id(factory_reset_btn).press(); }
+          else if (what == 2) { ESP_LOGW("reset", "factory reset, photos kept"); nupic::reset_keep(); App.safe_reboot(); }
+          else if (what == 5) id(wipe_reset).execute();
           else if (what == 1) {
             // ESPHome keeps the network under this one key when none is written in the yaml
             nvs_handle_t h; esp_err_t e = nvs_open("esphome", NVS_READWRITE, &h);

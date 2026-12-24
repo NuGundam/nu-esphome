@@ -15,6 +15,8 @@
 #include "esp_rom_crc.h"
 #include "esp32s3/rom/tjpgd.h"
 #include "nvs.h"
+#include "nvs_flash.h"
+#include "esphome/core/preferences.h"
 #include "esphome/core/log.h"
 #include "nu_desk.h"
 #include "nu_sd.h"
@@ -96,6 +98,19 @@ inline void remove() {
   id() = 0; bytes() = 0;
   if (nvs_open("nupic", NVS_READWRITE, &h) != ESP_OK) return;
   nvs_erase_all(h); nvs_commit(h); nvs_close(h);
+}
+
+inline bool any() { return id() != 0 || nusd::count() > 0; }
+// v0.19.0: factory reset that keeps the photo in the settings storage: it is written back after the erase.
+// Photos on the card are not touched. The caller restarts the unit right after.
+inline void reset_keep() {
+  size_t n = 0; uint8_t *p = read(n);
+  esphome::global_preferences->reset();
+  if (p == nullptr) return;
+  esp_err_t e = nvs_flash_init();
+  if (e == ESP_OK) e = save(p, n);
+  ESP_LOGI("pic", "photo kept over the reset: %s", esp_err_to_name(e));
+  heap_caps_free(p);
 }
 
 // ---- upload, in the web server's task (one request at a time) ----

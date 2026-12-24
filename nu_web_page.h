@@ -76,7 +76,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <section><div class="gh"><h2 id="wt">Weather</h2><span class="info" id="wa"></span></div>
 <div id="wn"></div><div id="wd"></div>
 <div class="srch"><input id="wq" type="text" placeholder="City or ZIP code" autocomplete="off" aria-label="City or ZIP code"><button id="wb">Find</button><button id="wf">Remove</button></div>
-<div id="wr"></div><div class="info">Weather data by Open-Meteo.com. Only the approximate location is sent to them.</div></section>
+<div id="wr"></div><div class="info">Weather data by Open-Meteo.com. Only the approximate location is sent to them. US ZIP codes are looked up at Zippopotam.us.</div></section>
 <section><h2>Settings</h2>
 <div class="row"><label for="nm">Name of this unit</label><div class="srch" style="margin:0"><input id="nm" type="text" maxlength="24" placeholder="For example: Bedroom" autocomplete="off"><button id="nmb">Save</button></div></div>
 <div class="row"><label for="s_theme">Theme</label><select id="s_theme" data-k="theme"><option>Auto (dark at night)</option><option>Light</option><option>Dark</option></select></div>
@@ -114,7 +114,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 </div></div>
 <div class="row"><span>Help</span><div class="srch" style="margin:0"><button id="gb">What the unit watches</button></div></div>
 <div class="row"><span>Reset</span><div class="srch" style="margin:0"><button id="rw" class="red">Forget Wi-Fi</button><button id="ra" class="red">Factory reset</button></div></div>
-<div id="rc" hidden><div id="rct"></div><div class="srch" style="margin:10px 0 0"><button id="ry" class="red"></button><button id="rn">Cancel</button></div></div>
+<div id="rc" hidden><div id="rct"></div><div class="row" id="rk" style="border-top:0" hidden><label for="rks">Photos</label><select id="rks"><option>Keep the photos</option><option>Delete the photos</option></select></div><div class="srch" style="margin:10px 0 0"><button id="ry" class="red"></button><button id="rn">Cancel</button></div></div>
 </section>
 <section id="guide" hidden><h2>What Nu-AQI watches</h2><p>The ring shows the worst of four air readings: CO2, particles, VOC and NOx. Click the ring or a tile for its graph and recommended range. The line under the ring says what to do.</p><h3 style="color:var(--l0)">Excellent</h3><p>Every air reading is in its recommended range.</p><h3 style="color:var(--l1)">Good</h3><p>Slightly raised. Nothing to do.</p><h3 style="color:var(--l2)">Moderate</h3><p>Air the room when you can.</p><h3 style="color:var(--l3)">Sensitive</h3><p>Unhealthy for sensitive people. Open a window or run a fan.</p><h3 style="color:var(--l4)">Unhealthy</h3><p>Ventilate now and look for the source.</p><h3>CO2</h3><p>Builds up from breathing in a closed room. High levels make you tired and unfocused.</p><h3>PM2.5</h3><p>Fine particles from cooking, candles, smoke and dust.</p><h3>VOC</h3><p>Smells and chemicals from sprays, paint and cooking, compared with what is normal for this room.</p><h3>NOx</h3><p>Combustion gases from gas burners and traffic.</p><h3>Comfort</h3><p>Temperature, humidity, absolute humidity and dew point. Their tile border changes colour when the room is too dry, damp, cool or warm. They do not change the ring.</p><h3>Mold watch</h3><p>Counts the hours in the last day when the air was damp enough for mold: humidity of 65 % or more, or cold walls and windows close to wet. Under 4 hours is low, 4 to 12 is watch, more is high. Click the Humidity tile to see it.</p><h3>Weather and outdoor air</h3><p>Used to tell you whether opening a window will help.</p></section>
 <section id="xp" hidden><div class="gh"><h2>Expert</h2><div class="srch" style="margin:0"><button id="xq">Close expert mode</button></div></div><div class="info">Corrections are added to each reading.</div>
@@ -192,25 +192,47 @@ w.d.forEach(x=>{const e=document.createElement('div'),b=document.createElement('
 e.append(x[0],b,T(x[2]),i);if(x[4]!=null){const r=document.createElement('i');r.textContent=x[4]+((x[1]>70&&x[1]<78)||x[1]==85||x[1]==86?' % snow':' % rain');e.append(document.createElement('br'),r)}$('wd').appendChild(e)})}
 if(w.aqi!=null){const e=document.createElement('small');e.textContent='Outdoor air: '+NAMES[w.al]+' (AQI '+w.aqi+', PM2.5 '+w.pm+' µg/m³, area estimate)';e.style.color=COL[w.al];n.appendChild(e)}
 }
+// US ZIP codes come from Zippopotam.us (Open-Meteo misses many), everything else from Open-Meteo. The time zone of
+// this phone or computer puts nearby places first; in the US a ZIP code shows only its US town.
+const TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){return''}})();
+const INUS=/^(US\/|America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Detroit|Boise|Juneau|Sitka|Nome|Adak|Yakutat|Metlakatla|Menominee|Indiana\/|Kentucky\/|North_Dakota\/|Indianapolis|Louisville|Fort_Wayne)|Pacific\/Honolulu)/.test(TZ);
+async function jget(u){const r=await fetch(u,{signal:AbortSignal.timeout(8000)});if(r.status==404)return{};if(!r.ok)throw 0;return r.json()}
+async function places(q){
+const zip=/^(\d{5})(-\d{4})?$/.exec(q),om='https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name='+encodeURIComponent(zip?zip[1]:q);
+let us=[],all=[],ok=0;
+if(zip){
+try{us=((await jget('https://api.zippopotam.us/us/'+zip[1])).places||[]).map(p=>({name:p['place name'],admin1:p.state,country:'United States',country_code:'US',latitude:+p.latitude,longitude:+p.longitude,zip:1}));ok=1}
+catch(e){try{us=((await jget(om+'&countryCode=US')).results||[]).slice(0,1);us.forEach(p=>p.zip=1);ok=1}catch(e){}}
+if(us.length&&INUS)return us;
+}
+try{all=(await jget(om)).results||[];ok=1}catch(e){}
+if(!ok)throw 0;
+const top=all[0],near=p=>p.timezone==TZ?0:p==top?1:INUS&&p.country_code=='US'?2:3;      // top = the best known place of that name
+all=all.filter(p=>!(us.length&&p.country_code=='US')).map((p,i)=>[near(p),i,p]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2]);
+return all.concat(us).slice(0,6);
+}
 async function find(){
 const q=$('wq').value.trim(),r=$('wr');if(!q)return;r.textContent='Searching';
-try{const j=await(await fetch('https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&format=json&name='+encodeURIComponent(q))).json();
-r.textContent=j.results?'':'Nothing found. Try the city name only, without the state.';
-const us=/^\d{5}$/.test(q);(j.results||[]).sort((a,b)=>us?(b.country_code=='US')-(a.country_code=='US'):0).forEach(p=>{
-const full=[p.name,p.admin1,p.country].filter(Boolean).join(', '),b=document.createElement('button');b.textContent=full;
-const nm=(p.name+(p.admin1?', '+p.admin1:'')).normalize('NFD').replace(/[^\x20-\x7e]/g,'').slice(0,45)||'My location';
-b.onclick=()=>{r.textContent='';$('wq').value='';setk('loc',p.latitude.toFixed(2)+','+p.longitude.toFixed(2)+','+nm);setTimeout(poll,2500)};r.appendChild(b)})}
+const use=p=>{const nm=(p.name+(p.admin1?', '+p.admin1:'')).normalize('NFD').replace(/[^\x20-\x7e]/g,'').slice(0,45)||'My location';
+$('wq').value='';setk('loc',p.latitude.toFixed(2)+','+p.longitude.toFixed(2)+','+nm);setTimeout(poll,2500);r.textContent='Location set to '+nm+'.';setTimeout(()=>{if(/^Location set/.test(r.textContent))r.textContent=''},6000)};
+try{const l=await places(q),us=/^\d{5}(-\d{4})?$/.test(q);
+r.textContent=!l.length?(us?'This ZIP code was not found. Type the city name instead.':'Nothing found. Try the city name only, without the state.'):us&&INUS&&!l.some(p=>p.country_code=='US')?'This US ZIP code was not found. Type the city name, or pick a place in another country:':'Click a place to use it:';
+l.forEach(p=>{const b=document.createElement('button');b.textContent=[p.name,p.admin1,p.country].filter(Boolean).join(', ');b.onclick=()=>use(p);r.appendChild(b)})}
 catch(e){r.textContent='The search needs internet on this phone or computer. Check the connection and try again.'}
 }
 let NM='';
 async function name(){busy.nm=1;const v=$('nm').value.trim();$('nm').value=v;let ok=false;try{ok=(await fetch('/set?k=name&v='+encodeURIComponent(v),{method:'POST'})).ok}catch(e){}$('nmb').textContent=ok?'Saved':'Not saved';if(ok)NM=v;setTimeout(()=>{busy.nm=0;$('nmb').textContent='Save';poll()},2500)}
 $('nmb').onclick=name;$('nm').onkeydown=e=>{if(e.key=='Enter')name()};
 let RV=null;
-function ask(v){RV=v;$('rct').textContent=v=='all'?'Are you sure? This erases the Wi-Fi network, the weather location, all settings, the name of this unit and the Home Assistant link. Photos on a memory card stay. It cannot be undone.':'Are you sure? The unit forgets this Wi-Fi network, and this page stops working until it is set up again. Other settings stay.';
+const phn=()=>S&&S.card==1&&GL&&GL.card==1?GL.ids.length:0;
+function ask(v){RV=v;$('rks').selectedIndex=0;$('rk').hidden=v!='all'||!(phn()||S&&S.pic);$('rks').onchange=()=>{$('ry').textContent=$('rks').selectedIndex?'Yes, erase it all, photos too':'Yes, erase everything'};$('rct').textContent=v=='all'?'Are you sure? This erases the Wi-Fi network, the weather location, all settings, the name of this unit and the Home Assistant link. It cannot be undone.':'Are you sure? The unit forgets this Wi-Fi network, and this page stops working until it is set up again. Other settings stay.';
 $('ry').textContent=v=='all'?'Yes, erase everything':'Yes, forget Wi-Fi';$('ry').hidden=false;$('rc').hidden=false;$('rc').scrollIntoView({block:'nearest'})}
 async function rst(){
-const v=RV,ap=S&&S.ap||'Nu-AQI-Setup';if(!v)return;RV=null;
-try{const r=await fetch('/set?k=reset&v='+v,{method:'POST',headers:{'X-Nu':'1'}});if(!r.ok)throw 0}catch(e){$('rct').textContent='The unit did not answer. Nothing was changed.';$('ry').hidden=true;return}
+const v=RV,ap=S&&S.ap||'Nu-AQI-Setup';if(!v)return;RV=null;let k=v;
+if(v=='all'){k=!$('rk').hidden&&$('rks').selectedIndex?'wipe':'keep';
+if(k=='wipe'&&phn()){$('ry').hidden=$('rk').hidden=true;$('rct').textContent='Deleting the photos...';
+try{const r=await fetch('/pics?del=all',{method:'POST',headers:{'X-Nu':'1'}});if(!r.ok)throw 0}catch(e){$('rct').textContent='The photos could not be deleted, so nothing was reset. Check the memory card, or choose to keep the photos.';return}}}
+try{const r=await fetch('/set?k=reset&v='+k,{method:'POST',headers:{'X-Nu':'1'}});if(!r.ok)throw 0}catch(e){$('rct').textContent='The unit did not answer. Nothing was changed.';$('ry').hidden=true;return}
 clearInterval(P1);clearInterval(P2);
 document.querySelector('main').innerHTML='<div class="logo">Nu-AQI</div><section><h2>The unit is restarting</h2>To set it up again, join the Wi-Fi network "'+ap+'" with your phone. The password and a QR code are on the unit: tap the Wi-Fi button on its screen.</section>';
 }

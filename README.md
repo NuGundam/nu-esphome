@@ -172,9 +172,12 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
   (`Nu-AQI-Setup-B2C3`). A name of your own can be set on the web page.
 - **Time zone** (v0.18.0): the clock follows the town set for the weather, with daylight saving, also
   without internet. Until a town is set it uses `timezone` in `substitutions`.
-- Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
+- Its own web page on port 80: the same readings and graphs, settings, city search for the
+  weather. US ZIP codes are looked up at Zippopotam.us, other places at Open-Meteo.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.
+- Factory reset asks whether to keep or delete the photos (v0.19.0). This choice has not been tried
+  with a real reset yet.
 - A hidden expert page (hold the version line in Settings; click it 5 times on the web page, which
   counts down the clicks) has corrections for each reading and the CO2 fresh-air calibration.
 - **Device info** (v0.10.0): expert mode lists the firmware, chip, memory, sensor serial number,

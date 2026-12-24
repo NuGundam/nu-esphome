@@ -195,6 +195,13 @@ inline void wait(Job &j) { j.done = xSemaphoreCreateBinary(); if (j.done && send
 inline uint8_t *read(uint32_t id, size_t &n) { Job j; j.op = READ; j.id = id; wait(j); n = j.n; return j.out; }
 inline esp_err_t save(uint32_t &id, const uint8_t *p, size_t n) { Job j; j.op = SAVE; j.id = id; j.in = p; j.n = n; wait(j); id = j.id; return j.r; }
 inline esp_err_t remove(uint32_t id) { Job j; j.op = REMOVE; j.id = id; wait(j); return j.r; }
+// v0.19.0: delete every photo without holding up the screen; 1 = busy, 2 = done, 3 = failed
+inline std::atomic<int> &wiped() { static std::atomic<int> w{0}; return w; }
+inline void wipe() {
+  if (count() == 0) { wiped() = 2; return; }
+  wiped() = 1;
+  if (!post([] { wiped() = remove_now(0) == ESP_OK ? 2 : 3; })) wiped() = 3;
+}
 inline void begin() {
   s().q = xQueueCreate(8, sizeof(Job *));
   if (s().q && xTaskCreatePinnedToCore(task, "photos", 5120, nullptr, 1, nullptr, 0) != pdPASS) { vQueueDelete(s().q); s().q = nullptr; }
