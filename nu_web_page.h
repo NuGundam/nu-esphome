@@ -84,9 +84,10 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div class="row"><span>Brightness now</span><span id="s_now">--</span></div>
 <div class="row"><label for="s_night">At night</label><select id="s_night" data-k="night"><option>Dim</option><option>Off (tap to wake)</option><option>Same as day</option></select></div>
 <div class="row"><label for="s_nb">Night brightness</label><div class="rng"><input id="s_nb" data-k="nightb" type="range" min="1" max="50" step="1"><span id="s_nb_o"></span></div></div>
-<div class="row"><label for="nf">Night starts</label><select id="nf"></select></div>
-<div class="row"><label for="nt">Night ends</label><select id="nt"></select></div>
-<div id="nn" class="info" hidden>Start and end are the same, so there is no night.</div>
+<div class="row"><label for="s_na">Night hours</label><select id="s_na" data-k="na"><option>Manual</option><option>Auto (dusk to dawn)</option></select></div>
+<div class="row" id="nfr"><label for="nf">Night starts</label><select id="nf"></select></div>
+<div class="row" id="ntr"><label for="nt">Night ends</label><select id="nt"></select></div>
+<div id="nn" class="info" hidden></div>
 <div class="row"><label for="s_saver">Screensaver</label><select id="s_saver" data-k="saver"><option>Off</option><option>After 1 minute</option><option>After 5 minutes</option><option>After 15 minutes</option><option>After 30 minutes</option></select></div>
 <div class="row"><span>Screensaver shows</span><div class="chk"><label><input type="checkbox" data-b="1">Clock</label><label><input type="checkbox" data-b="2">Weather</label><label><input type="checkbox" data-b="4">Air quality</label></div></div>
 <div class="row"><span>Screensaver photos</span><div class="srch" style="margin:0"><button id="pb">Choose a photo</button><button id="pd" class="red" hidden>Remove</button><button id="ps">Show the screensaver</button><input id="pf" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></div></div>
@@ -138,6 +139,7 @@ const NAMES=['Excellent','Good','Moderate','Sensitive','Unhealthy','Very unhealt
 const M=[['CO2','ppm',0],['PM2.5','µg/m³',1],['VOC','index',0],['NOx','index',0],['Temperature','',1],['Humidity','%',0],['Abs. humidity','g/m³',1],['Dew point','',1],['Air quality','of 100',0]];
 const MOLD=['low','watch','high'];
 const p2=n=>(n<10?'0':'')+n,tm=(m,k)=>{const h=m/60|0,n=m%60;return k==1?p2(h)+':'+p2(n):(h%12||12)+(n?':'+p2(n):'')+(h<12?' AM':' PM')};let NK=-1;
+const nh=e=>e[0]==e[1]?'no night':e[1]-e[0]>=1440?'all day':tm(e[0],NK)+' - '+tm(e[1],NK);
 let S=null,H=null,SC=null,sel=0,busy={};
 const $=id=>document.getElementById(id);
 const tiles=$('tiles');
@@ -157,9 +159,11 @@ $('why').textContent=S.why;$('clk').textContent=S.t?(S.t+' · '+S.d):'Clock not 
 b.children[2].textContent=unit(i);const ml=S.ml[i];b.style.borderColor=BC(i,ml);b.classList.toggle('sel',i==sel)});
 const st=S.s;
 if(st.clock!==NK){NK=st.clock;['nf','nt'].forEach(i=>{const e=$(i),v=e.value;e.innerHTML='';for(let m=0;m<1440;m+=30)e.add(new Option(tm(m,NK),m));e.value=v})}
-if(!busy.nf){['nf','nt'].forEach(i=>{const e=$(i),v=st[i];if(![...e.options].some(o=>o.value==v)){const o=[...e.options].find(o=>+o.value>v);e.add(new Option(tm(v,NK),v),o||null)}e.value=v});$('nn').hidden=st.nf!=st.nt}
+if(!busy.nf){['nf','nt'].forEach(i=>{const e=$(i),v=st[i];if(![...e.options].some(o=>o.value==v)){const o=[...e.options].find(o=>+o.value>v);e.add(new Option(tm(v,NK),v),o||null)}e.value=v})}
+{const au=st.na==1,e=st.ne,t=nh(e);$('nfr').hidden=$('ntr').hidden=au;$('nn').hidden=!au&&st.nf!=st.nt;
+$('nn').textContent=!au?'Start and end are the same, so there is no night.':st.su?(e[0]==e[1]?'It does not get dark today, so there is no night.':e[1]-e[0]>=1440?'It stays dark all day today.':'Dusk today: '+tm(e[0],NK)+' · Dawn today: '+tm(e[1],NK)):(S.wx.loc?'Waiting for the dawn and dusk times.':'Set your town under Weather to use dawn and dusk.')+' Until then: '+t}
 if(!busy.sv)document.querySelectorAll('[data-b]').forEach(c=>{c.checked=!!(st.sv&c.dataset.b)});
-[['s_units',st.units],['s_night',st.night],['s_theme',st.theme],['s_clock',st.clock],['s_saver',st.saver]].forEach(([id,v])=>{if(!busy[id])$(id).selectedIndex=v});
+[['s_units',st.units],['s_night',st.night],['s_na',st.na],['s_theme',st.theme],['s_clock',st.clock],['s_saver',st.saver]].forEach(([id,v])=>{if(!busy[id])$(id).selectedIndex=v});
 [['s_day',st.day],['s_nb',st.nightb]].forEach(([id,v])=>{if(!busy[id]){$(id).value=v;$(id+'_o').textContent=Math.round(v)+' %'}});
 $('s_now').textContent=S.br==null?'--':S.br<1?'Off, tap the screen to wake it':S.br+' %'+(S.bn?' (night)':'');
 $('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+' · up '+Math.floor(S.up/3600)+' h';
@@ -376,7 +380,7 @@ function picst(){                                   // follow the unit: picture 
 const v=S.s.svl||0;if(!busy.pl){$('pt').selectedIndex=v&3;$('pl').selectedIndex=v>>2&3;$('pc').selectedIndex=v>>4&3}
 const cd=S.card==1;if(!GB&&(S.cg!==GG||(!cd&&GL&&GL.card==1)))gal();else if(!GL)gdraw();
 if(!busy.pw){const w=S.s.svs||0;$('pw').selectedIndex=w&7;$('po').selectedIndex=w>>3&1;$('pnt').selectedIndex=w>>4&1}
-$('pnt').options[1].textContent='Hide ('+(S.s.nf==S.s.nt?'no night set':tm(S.s.nf,NK)+' - '+tm(S.s.nt,NK))+')'
+$('pnt').options[1].textContent='Hide ('+nh(S.s.ne)+')'
 $('pd').hidden=cd||!S.pic||!!PI;$('pb').textContent=cd?'Add photos':S.pic?'Choose another photo':'Choose a photo';$('pb').disabled=!!GB;
 $('pas').hidden=!cd||!GS||!!PI||!!GB;$('paj').hidden=!(GF[GS]&&GF[GS].file);
 if(!PI&&PID!==curp()){const id=PID=curp();if(!id){PG=null;PS=null}

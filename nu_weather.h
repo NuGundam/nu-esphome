@@ -4,6 +4,7 @@
 //  * HTTPS with certificate check; TLS buffers are in PSRAM (internal RAM is this board's limit).
 //  * No location saved = no requests at all.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -19,6 +20,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
+#include "esphome/core/time.h"
 #include "nu_desk.h"
 
 namespace nuwx {
@@ -31,7 +33,10 @@ struct Data {
   Day d[4]{}; int days = 0;
   bool aq_ok = false; uint32_t aq_at = 0; float aqi = NAN, pm25 = NAN;
 };
+// v0.17.0: the last dawn and dusk (Unix time), kept over a power cut. kind: 0 none yet, 1 normal, 2 never dark, 3 never light
+struct Sun { int64_t dawn, dusk; uint8_t kind; };
 struct State {
+  Sun sun{}; bool sun_new = false; esphome::ESPPreferenceObject sun_pref;
   std::mutex mu; Loc loc{}; Data data; uint32_t gen = 0;
   std::atomic<bool> online{false}; TaskHandle_t task = nullptr;
   esphome::ESPPreferenceObject pref; bool loaded = false;
@@ -75,15 +80,50 @@ inline bool fetch(const char *url, std::string &body) {
 }
 inline float num(JsonVariant v) { return v.is<float>() ? v.as<float>() : NAN; }
 
+// Open-Meteo gives sunrise and sunset (sun 0.83 degrees below the horizon). Dawn and dusk are first and last
+// light, sun 6 degrees below: the extra minutes follow from the latitude and the date.
+inline Sun dawn_dusk(int64_t rise, int64_t set, float lat, float lon, long day) {
+  const double R = M_PI / 180;
+  double g = 2 * M_PI * fmod(day + 0.5, 365.2425) / 365.2425;        // days since 1970-01-01
+  double dec = 0.006918 - 0.399912 * cos(g) + 0.070257 * sin(g) - 0.006758 * cos(2 * g) + 0.000907 * sin(2 * g)
+             - 0.002697 * cos(3 * g) + 0.00148 * sin(3 * g);
+  double la = std::max(-89.9, std::min(89.9, (double) lat)) * R;
+  auto cosh_ = [&](double alt) { return (sin(alt * R) - sin(la) * sin(dec)) / (cos(la) * cos(dec)); };
+  double c6 = cosh_(-6), c0 = cosh_(-0.833);
+  Sun s{};
+  if (c6 <= -1) { s.kind = 2; return s; }
+  if (c6 >= 1) { s.kind = 3; return s; }
+  double h6 = acos(c6) / R * 240;                                     // seconds from noon
+  s.kind = 1;
+  if (rise > 0 && set > rise && set - rise < 86000 && fabs(c0) < 1) {
+    int64_t x = (int64_t) (h6 - acos(c0) / R * 240);
+    s.dawn = rise - x; s.dusk = set + x;
+  } else {                                                            // the sun does not rise or set that day
+    int64_t noon = (int64_t) day * 86400 + 43200 - (int64_t) (lon * 240);
+    s.dawn = noon - (int64_t) h6; s.dusk = noon + (int64_t) h6;
+  }
+  return s;
+}
+// the night in minutes after midnight on this unit's clock; false = no dawn and dusk known, from / to untouched
+inline bool sun_night(int &from, int &to) {
+  Sun s; { std::lock_guard<std::mutex> l(st().mu); s = st().sun; }
+  if (s.kind == 0) return false;
+  if (s.kind == 2) { from = to = 0; return true; }
+  if (s.kind == 3) { from = 0; to = 1440; return true; }
+  auto a = esphome::ESPTime::from_epoch_local((time_t) s.dusk), b = esphome::ESPTime::from_epoch_local((time_t) s.dawn);
+  from = a.hour * 60 + a.minute; to = b.hour * 60 + b.minute;
+  return true;
+}
+
 inline bool get_weather(const Loc &l, uint32_t gen) {
   char u[420];
   snprintf(u, sizeof(u), "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m"
-           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
            "&forecast_days=4&timezone=auto&timeformat=unixtime", l.lat, l.lon);
   std::string b;
   if (!fetch(u, b)) return false;
-  Data n;
+  Data n; Sun sun{};
   bool ok = esphome::json::parse_json(b, [&](JsonObject r) -> bool {
     JsonObject c = r["current"], d = r["daily"];
     if (c.isNull() || d.isNull()) return false;
@@ -98,6 +138,8 @@ inline bool get_weather(const Loc &l, uint32_t gen) {
       n.d[i].pop = num(d["precipitation_probability_max"][i]);
       n.days = i + 1;
     }
+    if (n.days > 0 && d["sunrise"][0].is<long>() && d["sunset"][0].is<long>())
+      sun = dawn_dusk(d["sunrise"][0].as<long>(), d["sunset"][0].as<long>(), l.lat, l.lon, n.d[0].date);
     return !std::isnan(n.t);
   });
   if (!ok) { ESP_LOGW(TAG, "weather answer not understood (%u bytes)", (unsigned) b.size()); return false; }
@@ -106,6 +148,8 @@ inline bool get_weather(const Loc &l, uint32_t gen) {
   Data &o = st().data;
   n.aq_ok = o.aq_ok; n.aq_at = o.aq_at; n.aqi = o.aqi; n.pm25 = o.pm25;
   n.ok = true; n.at = esphome::millis(); o = n;
+  Sun &k = st().sun;
+  if (sun.kind && (sun.kind != k.kind || sun.dawn != k.dawn || sun.dusk != k.dusk)) { k = sun; st().sun_new = true; }
   return true;
 }
 inline bool get_air(const Loc &l, uint32_t gen) {
@@ -151,10 +195,15 @@ inline void setup() {
   s.pref = esphome::global_preferences->make_preference<Loc>(0x4E575831, true);
   Loc l{};
   if (s.pref.load(&l) && l.set == 1) { l.name[sizeof(l.name) - 1] = 0; std::lock_guard<std::mutex> g(s.mu); s.loc = l; }
+  s.sun_pref = esphome::global_preferences->make_preference<Sun>(0x4E575332, true);
+  Sun k{};
+  if (s.loc.set && s.sun_pref.load(&k) && k.kind <= 3) { std::lock_guard<std::mutex> g(s.mu); s.sun = k; }
 }
 inline void tick(bool online) {
   auto &s = st();
   bool was = s.online.exchange(online);
+  { Sun k; bool save; { std::lock_guard<std::mutex> g(s.mu); save = s.sun_new; s.sun_new = false; k = s.sun; }
+    if (save) s.sun_pref.save(&k); }                     // once a day, or for a new location
   if (!s.loc.set) return;
   if (s.task == nullptr) {
     if (online && xTaskCreatePinnedToCoreWithCaps(run, "weather", 12288, nullptr, 1, &s.task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
@@ -172,7 +221,7 @@ inline void set_loc(const std::string &v) {
     l.set = 1;
   }
   auto &s = st();
-  { std::lock_guard<std::mutex> g(s.mu); s.loc = l; s.data = Data{}; s.gen++; }
+  { std::lock_guard<std::mutex> g(s.mu); s.loc = l; s.data = Data{}; s.sun = Sun{}; s.sun_new = true; s.gen++; }
   s.pref.save(&l); esphome::global_preferences->sync();
   if (s.task != nullptr) xTaskNotifyGive(s.task);
 }

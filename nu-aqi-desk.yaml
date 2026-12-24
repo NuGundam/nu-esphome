@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.16.0"
+  version: "0.17.0"
   setup_ssid: "Nu-AQI-Setup"
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
@@ -315,6 +315,15 @@ select:
     on_value:
       - script.execute: apply_brightness
   - platform: template
+    name: "Night Schedule"         # v0.17.0: the set hours, or dusk to dawn at the weather location
+    id: night_auto
+    icon: "mdi:weather-sunset"
+    entity_category: config
+    options: ["Manual", "Auto (dusk to dawn)"]
+    initial_option: "Manual"
+    optimistic: true
+    restore_value: true
+  - platform: template
     name: "Theme"
     id: theme_sel
     icon: "mdi:theme-light-dark"
@@ -597,7 +606,9 @@ binary_sensor:
       auto now = id(sntp_time).now();
       if (!now.is_valid()) now = id(rtc_time).now();
       if (!now.is_valid()) return false;
-      return nudesk::in_night(now.hour * 60 + now.minute, id(night_from).hour * 60 + id(night_from).minute, id(night_to).hour * 60 + id(night_to).minute);
+      int a = id(night_from).hour * 60 + id(night_from).minute, z = id(night_to).hour * 60 + id(night_to).minute;
+      if (id(night_auto).active_index().value_or(0) == 1) nuwx::sun_night(a, z);      // no location yet: the set hours
+      return nudesk::in_night(now.hour * 60 + now.minute, a, z);
     on_state:
       - script.execute: apply_brightness
       - script.execute: ui_update
@@ -1320,12 +1331,25 @@ lvgl:
               - select.set_index:
                   id: night_mode
                   index: !lambda return x;
-        - label: { x: 28, y: 390, text: "Night starts", text_color: 0x8B98A9 }
-        - label: { x: 248, y: 390, text: "Night ends", text_color: 0x8B98A9 }
+        - label: { x: 28, y: 390, text: "Night hours", text_color: 0x8B98A9 }
+        - dropdown:
+            id: s_na
+            x: 28
+            y: 422
+            width: 424
+            options: ["Manual", "Auto (dusk to dawn)"]
+            on_change:
+              - select.set_index:
+                  id: night_auto
+                  index: !lambda return x;
+              - script.execute: ui_night
+        - label: { id: s_nal, x: 28, y: 500, width: 424, long_mode: WRAP, text: "" }      # Auto: today's times instead of the two lists
+        - label: { id: s_nfl, x: 28, y: 500, text: "Night starts", text_color: 0x8B98A9 }
+        - label: { id: s_ntl, x: 248, y: 500, text: "Night ends", text_color: 0x8B98A9 }
         - dropdown:
             id: s_nf
             x: 28
-            y: 422
+            y: 532
             width: 204
             options: ["12 AM"]           # filled by ui_settings: every half hour, in the clock's style
             on_change:
@@ -1333,16 +1357,16 @@ lvgl:
         - dropdown:
             id: s_nt
             x: 248
-            y: 422
+            y: 532
             width: 204
             options: ["12 AM"]           # filled by ui_settings: every half hour, in the clock's style
             on_change:
               - lambda: 'auto c = id(night_to).make_call(); c.set_time((int) x / 2, (int) x % 2 * 30, 0); c.perform();'
-        - label: { x: 28, y: 500, text: "Theme", text_color: 0x8B98A9 }
+        - label: { x: 28, y: 610, text: "Theme", text_color: 0x8B98A9 }
         - dropdown:
             id: s_theme
             x: 28
-            y: 532
+            y: 642
             width: 424
             options: ["Auto (dark at night)", "Light", "Dark"]
             on_change:
@@ -2125,6 +2149,7 @@ interval:
               auto c = x->make_call(); c.set_value(atof(v.c_str())); c.perform(); };
             if (k == "units") pick(id(units_sel));
             else if (k == "night") pick(id(night_mode));
+            else if (k == "na") pick(id(night_auto));
             else if ((k == "nf" || k == "nt") && n >= 0 && n < 1440) {          // minutes after midnight
               auto c = k == "nf" ? id(night_from).make_call() : id(night_to).make_call(); c.set_time(n / 60, n % 60, 0); c.perform(); }
             else if (k == "reset") {              // the page asks first; nu_web.h checks it came from our own page
@@ -2191,6 +2216,7 @@ interval:
           Timed tm(PF_STATE);
           nuweb::wifi_speed();
           if (id(settings3_page)->is_showing()) id(ui_photo_night).execute();
+          if (id(settings_page)->is_showing()) id(ui_night).execute();
           float m[M_N] = {id(sen66_co2).state, id(pm_2_5).state, id(sen66_voc).state,
                           id(sen66_nox).state, id(sen66_temp).state, id(sen66_humid).state,
                           abs_hum(id(sen66_temp).state, id(sen66_humid).state), dew_point(id(sen66_temp).state, id(sen66_humid).state)};
@@ -2233,6 +2259,9 @@ interval:
           s += "],\"s\":{\"units\":"; s += std::to_string(id(units_sel).active_index().value_or(0));
           s += ",\"night\":"; s += std::to_string(id(night_mode).active_index().value_or(0));
           s += ",\"nf\":" + std::to_string(id(night_from).hour * 60 + id(night_from).minute) + ",\"nt\":" + std::to_string(id(night_to).hour * 60 + id(night_to).minute);
+          { int a = id(night_from).hour * 60 + id(night_from).minute, z = id(night_to).hour * 60 + id(night_to).minute;      // ne = the hours in use, su = from the sun
+            bool au = id(night_auto).active_index().value_or(0) == 1, su = au && nuwx::sun_night(a, z);
+            s += ",\"na\":" + std::to_string((int) au) + ",\"su\":" + std::to_string((int) su) + ",\"ne\":[" + std::to_string(a) + "," + std::to_string(z) + "]"; }
           s += ",\"clock\":"; s += std::to_string(id(clock_sel).active_index().value_or(0));
           s += ",\"saver\":"; s += std::to_string(id(saver_sel).active_index().value_or(0));
           s += ",\"sv\":"; s += std::to_string(id(saver_show) & 7);
@@ -2881,14 +2910,33 @@ script:
       - lambda: |-
           if (id(saver_slide) & 16) lv_obj_add_state(id(s_pn), LV_STATE_CHECKED); else lv_obj_remove_state(id(s_pn), LV_STATE_CHECKED);
           char b[64];
-          snprintf(b, sizeof(b), "Night hours: %s", nudesk::night_text(id(night_from).hour * 60 + id(night_from).minute, id(night_to).hour * 60 + id(night_to).minute, id(clock_sel).active_index().value_or(0) == 1).c_str()); nudesk::set_text(id(s_pnh), b);
+          int a = id(night_from).hour * 60 + id(night_from).minute, z = id(night_to).hour * 60 + id(night_to).minute;
+          if (id(night_auto).active_index().value_or(0) == 1) nuwx::sun_night(a, z);
+          snprintf(b, sizeof(b), "Night hours: %s", nudesk::night_text(a, z, id(clock_sel).active_index().value_or(0) == 1).c_str()); nudesk::set_text(id(s_pnh), b);
+  - id: ui_night                       # v0.17.0: Manual shows the two lists, Auto shows today's times
+    then:
+      - lambda: |-
+          bool au = id(night_auto).active_index().value_or(0) == 1;
+          auto show = [](lv_obj_t *o, bool on) { if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) == on) { if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); } };
+          show(id(s_nfl), !au); show(id(s_ntl), !au); show(id(s_nf)->obj, !au); show(id(s_nt)->obj, !au); show(id(s_nal), au);
+          if (!au) return;
+          bool h24 = id(clock_sel).active_index().value_or(0) == 1;
+          int a = id(night_from).hour * 60 + id(night_from).minute, z = id(night_to).hour * 60 + id(night_to).minute;
+          bool su = nuwx::sun_night(a, z); char b[160];
+          if (!su) snprintf(b, sizeof(b), "%s Until then: %s", nuwx::loc().set ? "Waiting for the dawn and dusk times." : "Set your town on the web page, under Weather.", nudesk::night_text(a, z, h24).c_str());
+          else if (a == z) snprintf(b, sizeof(b), "It does not get dark today, so there is no night.");
+          else if (z - a >= 1440) snprintf(b, sizeof(b), "It stays dark all day today.");
+          else snprintf(b, sizeof(b), "Dusk today: %s\nDawn today: %s", nudesk::time_text(a, h24).c_str(), nudesk::time_text(z, h24).c_str());
+          nudesk::set_text(id(s_nal), b);
   - id: ui_settings
     then:
       - script.execute: ui_photo_night
+      - script.execute: ui_night
       - lambda: |-
           lv_slider_set_value(id(s_bright), (int) id(day_bright).state, LV_ANIM_OFF);
           { char p[12]; snprintf(p, sizeof(p), "%.0f %%", id(day_bright).state); nudesk::set_text(id(s_bright_v), p); }
           lv_dropdown_set_selected(id(s_night)->obj, id(night_mode).active_index().value_or(0));
+          lv_dropdown_set_selected(id(s_na)->obj, id(night_auto).active_index().value_or(0));
           lv_dropdown_set_selected(id(s_theme)->obj, id(theme_sel).active_index().value_or(0));
           bool h24 = id(clock_sel).active_index().value_or(0) == 1;
           static int shown24 = -1;

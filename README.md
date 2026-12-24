@@ -164,8 +164,9 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
   each matters and what it comes from. The PM tile shows the size of most concern at the moment,
   smoothed so it does not jump about. The rating still uses only PM2.5 and PM10; the PM1 and PM4
   scales are estimates, as no official limits exist for homes.
-- **Night hours** (v0.16.0): any start and end time. They drive the dimming and the automatic theme,
-  and can hide the photos at night.
+- **Night hours**: any start and end time, or automatic from dusk to dawn at your town (v0.17.0;
+  sun times from Open-Meteo, kept when the internet is down). They drive the dimming and the
+  automatic theme, and can hide the photos at night.
 - Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.

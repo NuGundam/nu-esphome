@@ -277,7 +277,7 @@ inline std::string time_options(bool h24) {                // every half hour of
   for (int i = 0; i < 48; i++) { if (i) s += '\n'; s += time_text(i * 30, h24); }
   return s;
 }
-inline std::string night_text(int from, int to, bool h24) { return from == to ? "off" : time_text(from, h24) + " - " + time_text(to, h24); }
+inline std::string night_text(int from, int to, bool h24) { return from == to ? "off" : to - from >= 1440 ? "all day" : time_text(from, h24) + " - " + time_text(to, h24); }
 inline bool in_night(int now, int from, int to) { return from <= to ? now >= from && now < to : now >= from || now < to; }    // same start and end = no night
 
 // only touch a label when its text changes: no redraw and no allocation otherwise
