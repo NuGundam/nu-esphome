@@ -23,8 +23,8 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.17.0"
-  setup_ssid: "Nu-AQI-Setup"
+  version: "0.18.0"
+  setup_ssid: "Nu-AQI-Setup"       # v0.18.0: the unit adds the end of its MAC address: Nu-AQI-Setup-B2C3
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
   screen_rotation: "90"            # 90 or 270: whichever puts the USB-C at the bottom
@@ -35,6 +35,7 @@ substitutions:
 
 esphome:
   name: ${device_name}
+  name_add_mac_suffix: true        # v0.18.0: nu-aqi-desk-a1b2c3.local, so several units can share a network
   friendly_name: ${friendly_name}
   min_version: 2026.11.0
   project:
@@ -46,6 +47,7 @@ esphome:
     - nu_sd.h
     - nu_pic.h
     - nu_web.h
+    - nu_tz.h
     - nu_weather.h
   on_shutdown:
     - lambda: nuweb::note_restart();       # so "Last restart" can tell a normal restart from a hang
@@ -59,6 +61,7 @@ esphome:
     - priority: 200                # RTC -> system clock, unless the chip lost power (no coin cell)
       then:
         - lambda: |-
+            nuwx::load_zone();
             uint8_t reg = 0x02, sec = 0x80;
             bool ok = id(bus_a).write_readv(0x51, &reg, 1, &sec, 1) == i2c::ERROR_OK;
             id(rtc_kept_time) = ok && !(sec & 0x80);       // bit 7 = VL: time not guaranteed
@@ -78,6 +81,8 @@ esphome:
             ESP_LOGI("fw", "%s", FW_MARK);
             nuweb::sh().version = "${version}";
             nuweb::read_restart();
+            nuweb::load_nick();
+            nuweb::setup_ssid("${setup_ssid}");
             nupic::begin();
             nusd::begin();
             nuweb::begin();
@@ -101,6 +106,9 @@ esphome:
                      (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                      (unsigned) heap_caps_get_free_size(MALLOC_CAP_DMA),
                      (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        - lambda: |-
+            auto ap = wifi::global_wifi_component->get_ap();
+            ap.set_ssid(nuweb::setup_ssid()); wifi::global_wifi_component->set_ap(ap);
         - wifi.enable:
 
 esp32:
@@ -2129,7 +2137,7 @@ lvgl:
             long_mode: WRAP
             text_font: montserrat_18
             text_color: 0xB8C2CF
-            text: "1. Scan the code with your phone camera and tap Join. Or pick ${setup_ssid} in the phone's Wi-Fi list, password ${setup_password}.\n2. A set-up page opens by itself. If not, open 192.168.4.1 in the browser.\n3. Pick your Wi-Fi, type its password, tap Connect.\n4. A new code appears here. Scan it to open the readings.\nNo Wi-Fi? Press Back. The readings work without it."
+            text: ""                      # filled by ui_wifi
 
 # -------------------------------------------------------
 # LOGIC
@@ -2157,6 +2165,7 @@ interval:
             }
             else if (k == "loc") nuwx::set_loc(v);
             else if (k == "clock") pick(id(clock_sel));
+            else if (k == "name") nuweb::set_nick(v);
             else if (k == "saver") pick(id(saver_sel));
             else if (k == "sv") id(saver_show) = n & 7;
             else if (k == "svl") { if ((n >> 2 & 3) <= 2 && (n >> 4 & 3) <= 2) id(saver_look) = n & 63; }
@@ -2288,7 +2297,8 @@ interval:
             std::to_string(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)) + "," +
             std::to_string(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) + "," +
             std::to_string(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) + "]";
-          s += ",\"ap\":\"${setup_ssid}\",\"ip\":"; nuweb::jstr(s, id(ip_text).state);
+          s += ",\"nm\":"; nuweb::jstr(s, nuweb::nick().n); s += ",\"hn\":"; nuweb::jstr(s, App.get_name()); s += ",\"tz\":"; nuweb::jstr(s, nuwx::zone().name);
+          s += ",\"ap\":"; nuweb::jstr(s, nuweb::setup_ssid()); s += ",\"ip\":"; nuweb::jstr(s, id(ip_text).state);
           s += ",\"ssid\":"; nuweb::jstr(s, id(ssid_text).state);
           s += ",\"rssi\":"; nuweb::jnum(s, id(wifi_rssi).state, 0);
           s += ",\"br\":" + std::to_string(id(backlight).remote_values.is_on() ? (int) lroundf(id(backlight).remote_values.get_brightness() * 100) : 0);
@@ -2407,7 +2417,7 @@ script:
           if (up) { id(wifi_offered) = true; nuweb::sh().join = 3; }
           lv_obj_set_style_text_color(id(wifi_icon), nudesk::th(up ? 0x2ECC71 : 0x6B7789), 0);
           if (id(wifi_demo)) up = false;
-          char b[256];
+          char b[420];
           const char *clk = id(sntp_time).now().is_valid() ? "Clock set from the internet." :
                             id(rtc_kept_time) ? "Clock kept by the coin cell." : "Clock not set yet.";
           if (up) {
@@ -2415,8 +2425,8 @@ script:
             if (!isnan(r)) snprintf(sg, sizeof(sg), "Signal strength: %s.\n\n", nuweb::wifi_word(r));
             snprintf(b, sizeof(b), "Connected to %s. %s", id(ssid_text).state.c_str(), clk);
             nudesk::set_text(id(w_state), b);
-            snprintf(b, sizeof(b), "%sScan this code with your phone camera to open the readings and settings.\n\nThe phone must be on the same Wi-Fi. On a computer, open http://%s or http://${device_name}.local",
-                     sg, id(ip_text).state.c_str());
+            snprintf(b, sizeof(b), "%sScan this code with your phone camera to open the readings and settings.\n\nThe phone must be on the same Wi-Fi. On a computer, open http://%s or http://%s.local",
+                     sg, id(ip_text).state.c_str(), App.get_name().c_str());
             nudesk::set_text(id(w_steps), b);
           } else {
             int j = nuweb::sh().join;
@@ -2424,7 +2434,8 @@ script:
             else if (j == 2) nudesk::set_text(id(w_state), "Could not connect. Check the password and try again.");
             else if (wifi::global_wifi_component->has_sta() && !id(wifi_demo)) nudesk::set_text(id(w_state), "Your Wi-Fi is out of reach. The unit keeps trying.");
             else { snprintf(b, sizeof(b), "Not connected. %s", clk); nudesk::set_text(id(w_state), b); }
-            nudesk::set_text(id(w_steps), "1. Scan the code with your phone camera and tap Join. Or pick ${setup_ssid} in the phone's Wi-Fi list, password ${setup_password}.\n2. A set-up page opens by itself. If not, open 192.168.4.1 in the browser.\n3. Pick your Wi-Fi, type its password, tap Connect.\n4. A new code appears here. Scan it to open the readings.\nNo Wi-Fi? Press Back. The readings work without it.");
+            snprintf(b, sizeof(b), "1. Scan the code with your phone camera and tap Join. Or pick %s in the phone's Wi-Fi list, password ${setup_password}.\n2. A set-up page opens by itself. If not, open 192.168.4.1 in the browser.\n3. Pick your Wi-Fi, type its password, tap Connect.\n4. A new code appears here. Scan it to open the readings.\nNo Wi-Fi? Press Back. The readings work without it.", nuweb::setup_ssid().c_str());
+            nudesk::set_text(id(w_steps), b);
           }
       # the QR code: join the setup hotspot while offline, open the browser view once connected
       - lvgl.qrcode.update:
@@ -2432,7 +2443,7 @@ script:
           text: !lambda |-
             if (!id(wifi_demo) && wifi::global_wifi_component->is_connected() && !id(ip_text).state.empty())
               return std::string("http://") + id(ip_text).state + "/";
-            return std::string("WIFI:T:WPA;S:${setup_ssid};P:${setup_password};;");
+            return "WIFI:T:WPA;S:" + nuweb::setup_ssid() + ";P:${setup_password};;";
 
   - id: ui_ota                          # phase 0 start, 1 progress, 2 done, 3 failed
     mode: restart
@@ -2551,7 +2562,7 @@ script:
           snprintf(b, sizeof(b), "Sensirion SEN66, firmware %u.%u", nuweb::sen_major(sen), nuweb::sen_minor(sen));
           r.push_back({"Air sensor", b});
           r.push_back({"Sensor serial", nuweb::sen_serial(sen)[0] ? nuweb::sen_serial(sen) : "not read"});
-          r.push_back({"Name", "${device_name}.local"});
+          r.push_back({"Name", App.get_name() + ".local"});
           { char m[MAC_ADDRESS_PRETTY_BUFFER_SIZE]; r.push_back({"MAC address", get_mac_address_pretty_into_buffer(m)}); }
           r.push_back({"Wi-Fi", up ? std::string(id(ssid_text).state) : std::string("not connected")});
           if (up) {
@@ -2562,6 +2573,7 @@ script:
               b[0] = toupper(b[0]); r.push_back({"Signal", b});
             }
           }
+          { auto z = nuwx::zone(); r.push_back({"Time zone", z.name[0] ? z.name : "${timezone}"}); }
           r.push_back({"Home Assistant", api::global_api_server->is_connected() ? "connected" : "not connected"});
           bool c = id(units_sel).active_index().value_or(0) == 1; float ct = id(esp_temp_c).state;
           if (!isnan(ct)) { snprintf(b, sizeof(b), "%.0f %s", c ? ct : ct * 1.8f + 32, c ? "\u00B0C" : "\u00B0F"); r.push_back({"Chip temp.", b}); }
@@ -2622,7 +2634,7 @@ script:
           static const char *const T[] = {"Forget Wi-Fi?", "Factory reset?", "Calibrate CO2?", "Relearn VOC and NOx?"};
           static const char *const X[] = {
             "The unit restarts and opens its setup hotspot, so you can join another network. Other settings stay. The graphs start again.",
-            "This erases the Wi-Fi network, the weather location, all settings and the Home Assistant link. The graphs start again. Photos on a memory card stay. It cannot be undone.",
+            "This erases the Wi-Fi network, the weather location, all settings, the unit's name and the Home Assistant link. The graphs start again. Photos on a memory card stay. It cannot be undone.",
             "Only do this after the unit has stood in fresh outdoor air, or at an open window, for 5 minutes. The reading it has now becomes 420 ppm. It cannot be undone.",
             "The unit restarts. The sensor forgets what is normal for this room and learns it again. VOC and NOx read 100 and 1 at first and settle over the next hours."};
           static const char *const Y[] = {"Forget", "Reset", "Calibrate", "Relearn"};

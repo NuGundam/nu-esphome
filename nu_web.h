@@ -37,6 +37,14 @@ using namespace esphome;
 using esphome::web_server_idf::AsyncWebHandler;
 using esphome::web_server_idf::AsyncWebServerRequest;
 
+// v0.18.0: every unit has its own names, from the end of its MAC address
+inline std::string mac_tail() {                         // "B2C3"
+  uint8_t m[6]; get_mac_address_raw(m); char b[8]; snprintf(b, sizeof(b), "%02X%02X", m[4], m[5]); return b;
+}
+inline const std::string &setup_ssid(const char *base = nullptr) {      // "Nu-AQI-Setup-B2C3"; the base is given once at start
+  static std::string s; if (base != nullptr) s = std::string(base) + "-" + mac_tail(); return s;
+}
+
 struct Shared {
   std::mutex mu;
   std::string state = "{}";
@@ -95,7 +103,7 @@ class Handler : public AsyncWebHandler {
     if (u == "/firmware") { page_(req, FIRMWARE, sizeof(FIRMWARE) - 1); return; }
     if (u == "/fw-version") { req->send(200, "text/plain", sh().version.c_str()); return; }
     if (u == "/setup-state") {
-      char j[16]; snprintf(j, sizeof(j), "{\"st\":%d}", sh().join.load());
+      char j[128]; snprintf(j, sizeof(j), "{\"st\":%d,\"hn\":\"%s\"}", sh().join.load(), App.get_name().c_str());
       req->send(200, "application/json", j); return;
     }
     if (u == "/setup") { page_(req, SETUP, sizeof(SETUP) - 1); return; }      // to look at it without the hotspot
@@ -189,6 +197,21 @@ inline void jstr(std::string &s, const std::string &x) {
   s += '"';
   for (char c : x) { if (c == '"' || c == '\\') s += '\\'; if ((unsigned char) c >= 0x20) s += c; }
   s += '"';
+}
+
+// ---- the name the owner gives the unit, on the web page only (v0.18.0; main loop) ----
+struct Nick { char n[49]; };
+inline Nick &nick() { static Nick x{}; return x; }
+inline ESPPreferenceObject nick_pref() { return global_preferences->make_preference<Nick>(0x4E754E4D, true); }
+inline void load_nick() { auto p = nick_pref(); Nick x{}; if (p.load(&x)) { x.n[48] = 0; nick() = x; } }
+inline void set_nick(const std::string &v) {
+  std::string t; for (char c : v) if ((unsigned char) c >= 0x20 && c != 0x7F) t += c;
+  size_t a = t.find_first_not_of(' '); t = a == std::string::npos ? "" : t.substr(a);
+  if (t.size() > 48) { size_t e = 48; while (e > 0 && ((unsigned char) t[e] & 0xC0) == 0x80) e--; t.resize(e); }     // not in the middle of a letter
+  while (!t.empty() && t.back() == ' ') t.pop_back();
+  Nick x{}; memcpy(x.n, t.data(), t.size());
+  if (strcmp(x.n, nick().n) == 0) return;
+  nick() = x; auto p = nick_pref(); if (p.save(&x)) global_preferences->sync();
 }
 
 // ---- device info (v0.10.0) ----

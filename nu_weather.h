@@ -22,6 +22,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/core/time.h"
 #include "nu_desk.h"
+#include "nu_tz.h"
 
 namespace nuwx {
 static const char *const TAG = "weather";
@@ -35,7 +36,10 @@ struct Data {
 };
 // v0.17.0: the last dawn and dusk (Unix time), kept over a power cut. kind: 0 none yet, 1 normal, 2 never dark, 3 never light
 struct Sun { int64_t dawn, dusk; uint8_t kind; };
+// v0.18.0: the clock follows the time zone of the weather location; kept over a power cut
+struct Zone { char name[40]; int32_t off; uint8_t fixed; };       // off = seconds behind UTC (POSIX sign), fixed = use it instead of the rule
 struct State {
+  Zone zone{}; bool zone_new = false; esphome::ESPPreferenceObject zone_pref;
   Sun sun{}; bool sun_new = false; esphome::ESPPreferenceObject sun_pref;
   std::mutex mu; Loc loc{}; Data data; uint32_t gen = 0;
   std::atomic<bool> online{false}; TaskHandle_t task = nullptr;
@@ -104,6 +108,35 @@ inline Sun dawn_dusk(int64_t rise, int64_t set, float lat, float lon, long day) 
   }
   return s;
 }
+inline const esphome::time::ParsedTimezone *zone_rule(const char *name) {
+  if (name[0] == 0 || strpbrk(name, "=\n") != nullptr) return nullptr;
+  std::string k = std::string("\n") + name + "=";
+  const char *p = strstr(nutz::ZONES, k.c_str());
+  size_t i = p == nullptr ? 999 : (size_t) atoi(p + k.size());
+  return i < sizeof(nutz::RULES) / sizeof(nutz::RULES[0]) ? &nutz::RULES[i] : nullptr;
+}
+// The rule of the zone, unless the weather service reports another offset than the rule gives today and
+// 36 hours either side (a one-off exception such as Cuba 2026-27, a new law, an unknown zone).
+inline Zone make_zone(const char *name, int32_t utc_offset, time_t now) {
+  Zone z{}; strncpy(z.name, name, sizeof(z.name) - 1); z.off = -utc_offset;
+  auto *r = zone_rule(z.name); z.fixed = 1;
+  if (r != nullptr)
+    for (int h = -36; h <= 36; h += 36)
+      if ((esphome::time::is_in_dst(now + h * 3600, *r) ? r->dst_offset_seconds : r->std_offset_seconds) == z.off) z.fixed = 0;
+  return z;
+}
+inline void apply_zone(const Zone &z) {                                  // main loop
+  auto *r = zone_rule(z.name); esphome::time::ParsedTimezone t{};
+  if (!z.fixed && r != nullptr) t = *r; else t.std_offset_seconds = z.off;
+  esphome::time::set_global_tz(t);
+  ESP_LOGI(TAG, "clock: %s%s", z.name, z.fixed ? " (offset from the weather service)" : "");
+}
+inline Zone zone() { std::lock_guard<std::mutex> l(st().mu); return st().zone; }
+inline void load_zone() {                                                // at start, before the clock chip is read
+  auto &s = st(); Zone z{};
+  s.zone_pref = esphome::global_preferences->make_preference<Zone>(0x4E575A31, true);
+  if (s.zone_pref.load(&z) && z.name[0] && abs(z.off) <= 15 * 3600) { z.name[sizeof(z.name) - 1] = 0; s.zone = z; apply_zone(z); }
+}
 // the night in minutes after midnight on this unit's clock; false = no dawn and dusk known, from / to untouched
 inline bool sun_night(int &from, int &to) {
   Sun s; { std::lock_guard<std::mutex> l(st().mu); s = st().sun; }
@@ -123,13 +156,15 @@ inline bool get_weather(const Loc &l, uint32_t gen) {
            "&forecast_days=4&timezone=auto&timeformat=unixtime", l.lat, l.lon);
   std::string b;
   if (!fetch(u, b)) return false;
-  Data n; Sun sun{};
+  Data n; Sun sun{}; Zone zn{};
   bool ok = esphome::json::parse_json(b, [&](JsonObject r) -> bool {
     JsonObject c = r["current"], d = r["daily"];
     if (c.isNull() || d.isNull()) return false;
     n.t = num(c["temperature_2m"]); n.feels = num(c["apparent_temperature"]); n.rh = num(c["relative_humidity_2m"]);
     n.wind = num(c["wind_speed_10m"]); n.code = c["weather_code"] | -1; n.day = (c["is_day"] | 1) == 1;
     long off = r["utc_offset_seconds"] | 0L;
+    const char *tz = r["timezone"] | ""; time_t now = c["time"] | 0L;
+    if (tz[0] && strlen(tz) < sizeof(zn.name) && r["utc_offset_seconds"].is<long>() && labs(off) <= 15 * 3600L && now > 1700000000) zn = make_zone(tz, off, now);
     JsonArray t = d["time"];
     for (int i = 0; i < 4 && i < (int) t.size(); i++) {
       n.d[i].date = (t[i].as<long>() + off) / 86400;     // days since 1970, local
@@ -148,6 +183,8 @@ inline bool get_weather(const Loc &l, uint32_t gen) {
   Data &o = st().data;
   n.aq_ok = o.aq_ok; n.aq_at = o.aq_at; n.aqi = o.aqi; n.pm25 = o.pm25;
   n.ok = true; n.at = esphome::millis(); o = n;
+  Zone &z = st().zone;
+  if (zn.name[0] && (strcmp(zn.name, z.name) != 0 || zn.fixed != z.fixed || (zn.fixed && zn.off != z.off))) { z = zn; st().zone_new = true; }
   Sun &k = st().sun;
   if (sun.kind && (sun.kind != k.kind || sun.dawn != k.dawn || sun.dusk != k.dusk)) { k = sun; st().sun_new = true; }
   return true;
@@ -204,6 +241,8 @@ inline void tick(bool online) {
   bool was = s.online.exchange(online);
   { Sun k; bool save; { std::lock_guard<std::mutex> g(s.mu); save = s.sun_new; s.sun_new = false; k = s.sun; }
     if (save) s.sun_pref.save(&k); }                     // once a day, or for a new location
+  { Zone z; bool set; { std::lock_guard<std::mutex> g(s.mu); set = s.zone_new; s.zone_new = false; z = s.zone; }
+    if (set) { apply_zone(z); s.zone_pref.save(&z); } }
   if (!s.loc.set) return;
   if (s.task == nullptr) {
     if (online && xTaskCreatePinnedToCoreWithCaps(run, "weather", 12288, nullptr, 1, &s.task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {

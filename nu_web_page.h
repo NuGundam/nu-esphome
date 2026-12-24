@@ -14,6 +14,7 @@ body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-ap
 main{max-width:880px;margin:0 auto;padding:18px 16px 40px}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .logo{font-size:26px;font-weight:600;color:var(--acc);letter-spacing:-.5px}
+#nmh{color:var(--txt);font-size:20px;letter-spacing:0;margin-left:12px;overflow-wrap:anywhere}
 .clk{color:var(--mut);font-size:14px}
 .hero{display:grid;grid-template-columns:220px 1fr;gap:20px;align-items:center;margin:18px 0}
 .ring{position:relative;width:220px;height:220px}
@@ -61,7 +62,7 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 @media(max-width:620px){#pe{grid-template-columns:1fr;justify-items:center}#pe>div{width:100%}.hero{grid-template-columns:1fr;justify-items:center}.row{grid-template-columns:1fr}}
 </style></head>
 <body><main>
-<header><div class="logo">Nu-AQI</div><div class="clk" id="clk">--</div></header>
+<header><div class="logo">Nu-AQI<span id="nmh" hidden></span></div><div class="clk" id="clk">--</div></header>
 <div id="off">Can't reach the sensor. Check that this phone or computer is on the same Wi-Fi.</div>
 <div class="hero">
 <div class="ring" id="ringb" role="button" tabindex="0" title="Overall air quality graph" style="cursor:pointer"><svg viewBox="0 0 220 220">
@@ -77,9 +78,11 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 <div class="srch"><input id="wq" type="text" placeholder="City or ZIP code" autocomplete="off" aria-label="City or ZIP code"><button id="wb">Find</button><button id="wf">Remove</button></div>
 <div id="wr"></div><div class="info">Weather data by Open-Meteo.com. Only the approximate location is sent to them.</div></section>
 <section><h2>Settings</h2>
+<div class="row"><label for="nm">Name of this unit</label><div class="srch" style="margin:0"><input id="nm" type="text" maxlength="24" placeholder="For example: Bedroom" autocomplete="off"><button id="nmb">Save</button></div></div>
 <div class="row"><label for="s_theme">Theme</label><select id="s_theme" data-k="theme"><option>Auto (dark at night)</option><option>Light</option><option>Dark</option></select></div>
 <div class="row"><label for="s_units">Temperature</label><select id="s_units" data-k="units"><option>Fahrenheit</option><option>Celsius</option></select></div>
 <div class="row"><label for="s_clock">Clock</label><select id="s_clock" data-k="clock"><option>12-hour</option><option>24-hour</option></select></div>
+<div id="tzt" class="info"></div>
 <div class="row"><label for="s_day">Screen brightness</label><div class="rng"><input id="s_day" data-k="day" type="range" min="10" max="100" step="5"><span id="s_day_o"></span></div></div>
 <div class="row"><span>Brightness now</span><span id="s_now">--</span></div>
 <div class="row"><label for="s_night">At night</label><select id="s_night" data-k="night"><option>Dim</option><option>Off (tap to wake)</option><option>Same as day</option></select></div>
@@ -166,7 +169,9 @@ if(!busy.sv)document.querySelectorAll('[data-b]').forEach(c=>{c.checked=!!(st.sv
 [['s_units',st.units],['s_night',st.night],['s_na',st.na],['s_theme',st.theme],['s_clock',st.clock],['s_saver',st.saver]].forEach(([id,v])=>{if(!busy[id])$(id).selectedIndex=v});
 [['s_day',st.day],['s_nb',st.nightb]].forEach(([id,v])=>{if(!busy[id]){$(id).value=v;$(id+'_o').textContent=Math.round(v)+' %'}});
 $('s_now').textContent=S.br==null?'--':S.br<1?'Off, tap the screen to wake it':S.br+' %'+(S.bn?' (night)':'');
-$('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+' · up '+Math.floor(S.up/3600)+' h';
+$('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+(S.hn?' · '+S.hn+'.local':'')+' · up '+Math.floor(S.up/3600)+' h';
+{const n=S.nm||'';$('nmh').hidden=!n;$('nmh').textContent=n;document.title=n?n+' - Nu-AQI':'Nu-AQI '+(S.hn||'').slice(-4).toUpperCase();if(!busy.nm&&document.activeElement!==$('nm')&&$('nm').value==NM){$('nm').value=n;NM=n}
+$('tzt').textContent='Time zone: '+(S.tz||'Pacific').replace(/_/g,' ')+(S.tz?'.':'. Set your town under Weather to use yours.')}
 if(S.mold){$('mold').textContent='Mold watch: '+MOLD[S.mold[0]]+' · damp for '+S.mold[1]+' h in the last day';$('mold').style.color=S.mold[0]?COL[S.mold[0]+1]:''}
 if(S.x)XK.forEach((k,i)=>{const e=$('x'+i);if(document.activeElement!==e&&!busy['x'+i])e.value=i==0&&S.un==0?(S.x[0]*1.8).toFixed(1):S.x[i]});
 $('xtu').textContent=S.un==1?'°C':'°F';
@@ -197,8 +202,11 @@ const nm=(p.name+(p.admin1?', '+p.admin1:'')).normalize('NFD').replace(/[^\x20-\
 b.onclick=()=>{r.textContent='';$('wq').value='';setk('loc',p.latitude.toFixed(2)+','+p.longitude.toFixed(2)+','+nm);setTimeout(poll,2500)};r.appendChild(b)})}
 catch(e){r.textContent='The search needs internet on this phone or computer. Check the connection and try again.'}
 }
+let NM='';
+async function name(){busy.nm=1;const v=$('nm').value.trim();$('nm').value=v;let ok=false;try{ok=(await fetch('/set?k=name&v='+encodeURIComponent(v),{method:'POST'})).ok}catch(e){}$('nmb').textContent=ok?'Saved':'Not saved';if(ok)NM=v;setTimeout(()=>{busy.nm=0;$('nmb').textContent='Save';poll()},2500)}
+$('nmb').onclick=name;$('nm').onkeydown=e=>{if(e.key=='Enter')name()};
 let RV=null;
-function ask(v){RV=v;$('rct').textContent=v=='all'?'Are you sure? This erases the Wi-Fi network, the weather location, all settings and the Home Assistant link. Photos on a memory card stay. It cannot be undone.':'Are you sure? The unit forgets this Wi-Fi network, and this page stops working until it is set up again. Other settings stay.';
+function ask(v){RV=v;$('rct').textContent=v=='all'?'Are you sure? This erases the Wi-Fi network, the weather location, all settings, the name of this unit and the Home Assistant link. Photos on a memory card stay. It cannot be undone.':'Are you sure? The unit forgets this Wi-Fi network, and this page stops working until it is set up again. Other settings stay.';
 $('ry').textContent=v=='all'?'Yes, erase everything':'Yes, forget Wi-Fi';$('ry').hidden=false;$('rc').hidden=false;$('rc').scrollIntoView({block:'nearest'})}
 async function rst(){
 const v=RV,ap=S&&S.ap||'Nu-AQI-Setup';if(!v)return;RV=null;
@@ -455,9 +463,11 @@ button.go{background:#1f6fe0;border-color:#1f6fe0;color:#fff;font-weight:600;mar
 <p>Wi-Fi sets the clock and adds the weather and this unit's web page. The readings also work without it: close this page and press Back on the unit.</p>
 <p><a href="/firmware">Update firmware</a></p></div>
 <div id="wait" hidden><h1 id="wh"></h1><section><p id="wt"></p>
-<ol id="next"><li>This window may close by itself. That is normal.</li><li>Check that your phone is back on your own Wi-Fi.</li><li>Scan the new code on the unit's screen, or open <a href="http://nu-aqi-desk.local/">nu-aqi-desk.local</a>, to see the readings.</li></ol>
+<ol id="next"><li>This window may close by itself. That is normal.</li><li>Check that your phone is back on your own Wi-Fi.</li><li>Scan the new code on the unit's screen, or open <a id="hl" href="/">its web address</a>, to see the readings.</li></ol>
 <button id="again">Try another network or password</button></section></div></main><script>
-const $=i=>document.getElementById(i);let T=0,P=0,t0=0;
+const $=i=>document.getElementById(i);let T=0,P=0,t0=0,HN='';
+function host(j){if(j.hn&&!HN){HN='http://'+j.hn+'.local/';$('hl').href=HN;$('hl').textContent=j.hn+'.local'}}
+fetch('/setup-state',{cache:'no-store'}).then(r=>r.json()).then(host).catch(()=>{});
 function pick(s,lock){$('ss').value=s;[...document.querySelectorAll('.net')].forEach(b=>b.classList.toggle('on',b.dataset.s==s));if(lock)$('pw').focus()}
 async function scan(){
 try{const r=await fetch('/config.json',{cache:'no-store'}),j=await r.json(),best={};
@@ -480,13 +490,13 @@ $('go').disabled=false;clearTimeout(T);$('form').hidden=true;$('wait').hidden=$(
 $('wt').textContent='The unit is connecting now. This takes up to half a minute.';t0=Date.now();clearInterval(P);P=setInterval(check,2500);
 };
 async function check(){
-try{const r=await fetch('/setup-state',{cache:'no-store',signal:AbortSignal.timeout(2000)}),j=await r.json();
+try{const r=await fetch('/setup-state',{cache:'no-store',signal:AbortSignal.timeout(2000)}),j=await r.json();host(j);
 if(j.st==2){clearInterval(P);$('next').hidden=true;$('wh').textContent='Could not connect';$('wt').textContent='Check the password and that the network is 2.4 GHz, then try again.';return}
 if(j.st==3){clearInterval(P);location.href='/';return}
 return}catch(e){}
 if(Date.now()-t0<8000)return;
 $('wh').textContent='Almost done';$('wt').textContent='The set-up network has closed, so the unit is probably connected. Its screen shows the result.';
-try{const r=await fetch('http://nu-aqi-desk.local/state',{cache:'no-store',signal:AbortSignal.timeout(2000)});if(r.ok){clearInterval(P);location.href='http://nu-aqi-desk.local/'}}catch(e){}
+if(HN)try{await fetch(HN+'state',{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(2000)});clearInterval(P);location.href=HN}catch(e){}
 }
 $('again').onclick=()=>{clearInterval(P);$('wait').hidden=true;$('form').hidden=false;scan()};
 scan();
@@ -510,7 +520,7 @@ button.go{background:#1f6fe0;border-color:#1f6fe0;color:#fff;font-weight:600;mar
 .bar{height:12px;border-radius:6px;background:var(--line);margin-top:12px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#1f6fe0}
 .err{color:#cb3324}a{color:var(--acc)}
 </style></head><body><main><div class="logo">Nu-AQI</div><h1>Update firmware</h1>
-<p>On the unit now: <b id="cur">...</b></p>
+<p id="who" hidden></p><p>On the unit now: <b id="cur">...</b></p>
 <section><ol><li>Save the update file (nu-aqi-desk-v....bin) on this phone or computer.</li><li>Choose it here.</li><li>Keep the unit plugged in until it has restarted.</li></ol>
 <label for="f">Update file</label><input id="f" type="file" accept=".bin,application/octet-stream">
 <p id="chk"></p><button class="go" id="go" disabled>Install</button>
@@ -521,6 +531,7 @@ const $=i=>document.getElementById(i);let F=null,NEW='',CUR='';
 const MARK='NUAQI-DESK-'+'FW:';
 async function ver(){const r=await fetch('/fw-version',{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!r.ok)throw 0;return (await r.text()).trim()}
 ver().then(v=>{CUR=v;$('cur').textContent='v'+v}).catch(()=>{$('cur').textContent='unknown'});
+fetch('/state',{cache:'no-store'}).then(r=>r.json()).then(j=>{if(j.hn){$('who').hidden=false;$('who').textContent='Unit: '+(j.nm?j.nm+' ('+j.hn+')':j.hn)}}).catch(()=>{});
 function inspect(buf){
 const d=new DataView(buf);
 if(buf.byteLength<300000||d.getUint8(0)!=0xE9||d.getUint32(32,true)!=0xABCD5432)return '';

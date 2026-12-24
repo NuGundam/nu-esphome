@@ -135,7 +135,7 @@ A Sensirion SEN66 behind an Elecrow CrowPanel Advance 5" touch screen, used upri
 made as a gift for a home without Home Assistant: it works alone, and Home Assistant can adopt it
 later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
 [`nu_weather.h`](nu_weather.h), [`nu_web.h`](nu_web.h), [`nu_web_page.h`](nu_web_page.h),
-[`nu_pic.h`](nu_pic.h), [`nu_sd.h`](nu_sd.h).
+[`nu_pic.h`](nu_pic.h), [`nu_sd.h`](nu_sd.h), [`nu_tz.h`](nu_tz.h).
 
 - A ring shows the worst of CO2, PM2.5, VOC and NOx; eight tiles add temperature, humidity,
   absolute humidity and dew point. Tap a tile or the ring for a 24-hour graph, the recommended
@@ -167,6 +167,11 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
 - **Night hours**: any start and end time, or automatic from dusk to dawn at your town (v0.17.0;
   sun times from Open-Meteo, kept when the internet is down). They drive the dimming and the
   automatic theme, and can hide the photos at night.
+- **Several units on one network** (v0.18.0): one firmware file for all. Each unit adds the end of its
+  MAC address to its web address (`nu-aqi-desk-a1b2c3.local`) and to its set-up hotspot
+  (`Nu-AQI-Setup-B2C3`). A name of your own can be set on the web page.
+- **Time zone** (v0.18.0): the clock follows the town set for the weather, with daylight saving, also
+  without internet. Until a town is set it uses `timezone` in `substitutions`.
 - Its own web page on port 80: the same readings and graphs, settings, city search for the weather.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.
