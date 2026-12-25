@@ -13,6 +13,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
+#include "esp_sntp.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
@@ -236,6 +237,17 @@ inline void setup() {
   Sun k{};
   if (s.loc.set && s.sun_pref.load(&k) && k.kind <= 3) { std::lock_guard<std::mutex> g(s.mu); s.sun = k; }
 }
+// v0.19.3: the clock library waits longer after every failed try (up to 150 s), and a new unit fails for as long as
+// it waits for its first Wi-Fi. So ask again at once when Wi-Fi is there, then every 20 s until the time is known.
+inline void clock_tick(bool online, bool have_time) {
+  static uint32_t at = 0; static bool asked = false;
+  if (!online || have_time) { asked = false; return; }
+  if (asked && millis() - at < 20000UL) return;
+  asked = true; at = millis();
+  ESP_LOGI("clock", "asking for the time");
+  esp_sntp_restart();
+}
+
 inline void tick(bool online) {
   auto &s = st();
   bool was = s.online.exchange(online);

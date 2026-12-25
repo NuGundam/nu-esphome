@@ -23,7 +23,7 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.19.2"
+  version: "0.19.3"
   setup_ssid: "Nu-AQI-Setup"       # v0.18.0: the unit adds the end of its MAC address: Nu-AQI-Setup-B2C3
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
   timezone: "America/Los_Angeles"
@@ -2808,6 +2808,7 @@ script:
             nudesk::set_text(id(clock_lbl), "");
             nudesk::set_text(id(date_lbl), "Connect Wi-Fi once to set the clock");
           }
+          nuwx::clock_tick(wifi::global_wifi_component->is_connected(), id(sntp_time).now().is_valid());
           nuwx::tick(wifi::global_wifi_component->is_connected());
           if (nuweb::sh().join == 1 && !wifi::global_wifi_component->is_connected() && millis() - nuweb::sh().join_at > 35000UL) nuweb::sh().join = 2;
           if (id(wifi_page)->is_showing()) id(ui_wifi).execute();
