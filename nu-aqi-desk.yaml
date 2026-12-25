@@ -23,9 +23,12 @@
 substitutions:
   device_name: nu-aqi-desk
   friendly_name: Nu-AQI Desk
-  version: "0.19.3"
+  version: "0.20.1"
   setup_ssid: "Nu-AQI-Setup"       # v0.18.0: the unit adds the end of its MAC address: Nu-AQI-Setup-B2C3
   setup_password: "airquality"     # printed on the Wi-Fi page and in its QR code
+  # v0.20.0: newer Android phones (Samsung) offer a network's sign-in page only if names there resolve to a public
+  # address; with 192.168.4.1 they just say "no internet". Used on the setup hotspot only.
+  setup_ip: "4.3.2.1"
   timezone: "America/Los_Angeles"
   screen_rotation: "90"            # 90 or 270: whichever puts the USB-C at the bottom
   # ---- board pins (CrowPanel Advance 5.0) ----
@@ -83,6 +86,7 @@ esphome:
             nuweb::read_restart();
             nuweb::load_nick();
             nuweb::setup_ssid("${setup_ssid}");
+            nuweb::setup_url() = "http://${setup_ip}/";
             nupic::begin();
             nusd::begin();
             nuweb::begin();
@@ -186,6 +190,10 @@ wifi:
     ssid: "${setup_ssid}"
     password: "${setup_password}"
     ap_timeout: 30s
+    manual_ip:
+      static_ip: ${setup_ip}
+      gateway: ${setup_ip}
+      subnet: 255.255.255.0
   on_connect:
     - script.execute: ui_wifi
   on_disconnect:
@@ -2426,7 +2434,7 @@ script:
           if (up) { id(wifi_offered) = true; nuweb::sh().join = 3; }
           lv_obj_set_style_text_color(id(wifi_icon), nudesk::th(up ? 0x2ECC71 : 0x6B7789), 0);
           if (id(wifi_demo)) up = false;
-          char b[420];
+          static char b[720];
           const char *clk = id(sntp_time).now().is_valid() ? "Clock set from the internet." :
                             id(rtc_kept_time) ? "Clock kept by the coin cell." : "Clock not set yet.";
           if (up) {
@@ -2434,8 +2442,8 @@ script:
             if (!isnan(r)) snprintf(sg, sizeof(sg), "Signal strength: %s.\n\n", nuweb::wifi_word(r));
             snprintf(b, sizeof(b), "Connected to %s. %s", id(ssid_text).state.c_str(), clk);
             nudesk::set_text(id(w_state), b);
-            snprintf(b, sizeof(b), "%sScan this code with your phone camera to open the readings and settings.\n\nThe phone must be on the same Wi-Fi. On a computer, open http://%s or http://%s.local",
-                     sg, id(ip_text).state.c_str(), App.get_name().c_str());
+            snprintf(b, sizeof(b), "%sScan this code with your phone camera to open the readings and settings.\n\nThe phone must be on the same Wi-Fi. On a computer, open http://%s\n\nThe address can change after a router restart. This page always shows the current one.",
+                     sg, id(ip_text).state.c_str());
             nudesk::set_text(id(w_steps), b);
           } else {
             int j = nuweb::sh().join;
@@ -2443,7 +2451,7 @@ script:
             else if (j == 2) nudesk::set_text(id(w_state), "Could not connect. Check the password and try again.");
             else if (wifi::global_wifi_component->has_sta() && !id(wifi_demo)) nudesk::set_text(id(w_state), "Your Wi-Fi is out of reach. The unit keeps trying.");
             else { snprintf(b, sizeof(b), "Not connected. %s", clk); nudesk::set_text(id(w_state), b); }
-            snprintf(b, sizeof(b), "1. Scan the code with your phone camera and tap Join. Or pick %s in the phone's Wi-Fi list, password ${setup_password}.\n2. A set-up page opens by itself. If not, open 192.168.4.1 in the browser.\n3. Pick your Wi-Fi, type its password, tap Connect.\n4. A new code appears here. Scan it to open the readings.\nNo Wi-Fi? Press Back. The readings work without it.", nuweb::setup_ssid().c_str());
+            snprintf(b, sizeof(b), "1. Scan the code with your phone camera and tap Join. Or pick %s in the phone's Wi-Fi list, password ${setup_password}.\n2. The set-up page opens, or tap the phone's \"Sign in to network\" message. If not: on Android, this Wi-Fi's details > Manage router. Or open ${setup_ip} in the browser.\n3. Pick your Wi-Fi and type its password.\n4. Scan the new code that appears here.\nNo Wi-Fi? Press Back. The readings still work.", nuweb::setup_ssid().c_str());
             nudesk::set_text(id(w_steps), b);
           }
       # the QR code: join the setup hotspot while offline, open the browser view once connected
@@ -2571,7 +2579,7 @@ script:
           snprintf(b, sizeof(b), "Sensirion SEN66, firmware %u.%u", nuweb::sen_major(sen), nuweb::sen_minor(sen));
           r.push_back({"Air sensor", b});
           r.push_back({"Sensor serial", nuweb::sen_serial(sen)[0] ? nuweb::sen_serial(sen) : "not read"});
-          r.push_back({"Name", App.get_name() + ".local"});
+          r.push_back({"Name", App.get_name()});
           { char m[MAC_ADDRESS_PRETTY_BUFFER_SIZE]; r.push_back({"MAC address", get_mac_address_pretty_into_buffer(m)}); }
           r.push_back({"Wi-Fi", up ? std::string(id(ssid_text).state) : std::string("not connected")});
           if (up) {
@@ -2776,7 +2784,7 @@ script:
           id(level) = l;
           // ring + level
           uint32_t col = l < 0 ? WARM_COL : LEVEL_COL[l];
-          arc_col(id(ring), th(col));
+          arc_col(id(ring), thf(col));
           lv_arc_set_value(id(ring), l < 0 ? 15 : 100 - l * 15);
           nudesk::set_text(id(lvl_lbl), l < 0 ? "Warming up" : LEVEL_SHORT[l]);
           text_col(id(lvl_lbl), th(col));
@@ -2794,7 +2802,7 @@ script:
             nudesk::set_text(val[m], b);
             int ml = (m == M_PM) ? (isnan(pa) ? -1 : score_pm(pa)) : metric_level(m, v[m]);
             uint32_t bc = (ml < 0 ? 0x2A3445 : band_col(m, ml));
-            border_col(tile[m], th(bc));
+            border_col(tile[m], thf(bc));
           }
           nudesk::set_text(id(t4u), unit_text(M_TEMP, un));
           nudesk::set_text(id(t7u), unit_text(M_DP, un));
@@ -2808,6 +2816,8 @@ script:
             nudesk::set_text(id(clock_lbl), "");
             nudesk::set_text(id(date_lbl), "Connect Wi-Fi once to set the clock");
           }
+          { std::string ip = wifi::global_wifi_component->is_connected() ? id(ip_text).state : std::string();
+            std::lock_guard<std::mutex> l(nuweb::sh().mu); if (nuweb::sh().ip != ip) nuweb::sh().ip = ip; }
           nuwx::clock_tick(wifi::global_wifi_component->is_connected(), id(sntp_time).now().is_valid());
           nuwx::tick(wifi::global_wifi_component->is_connected());
           if (nuweb::sh().join == 1 && !wifi::global_wifi_component->is_connected() && millis() - nuweb::sh().join_at > 35000UL) nuweb::sh().join = 2;
@@ -2908,7 +2918,7 @@ script:
               float fi = (float) px / (W - 1) * (n - 1); int i0 = (int) fi; int i1 = std::min(i0 + 1, n - 1);
               gy[px] = isnan(sv[i0]) || isnan(sv[i1]) ? NAN : Y(sv[i0] + (sv[i1] - sv[i0]) * (fi - i0));
             }
-            graph_draw(cv, gy, th(col), th(0x0F1520), th(0x1E2735), PT, PB);
+            graph_draw(cv, gy, thf(col), th(0x0F1520), th(0x1E2735), PT, PB);
             char lo_s[16], hi_s[16], t[48];
             fmt_value(hi_s, sizeof(hi_s), m, hi, un);
             fmt_value(lo_s, sizeof(lo_s), m, lo, un);

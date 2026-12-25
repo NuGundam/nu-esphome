@@ -45,6 +45,8 @@ inline const std::string &setup_ssid(const char *base = nullptr) {      // "Nu-A
   static std::string s; if (base != nullptr) s = std::string(base) + "-" + mac_tail(); return s;
 }
 
+inline std::string &setup_url() { static std::string s = "http://192.168.4.1/"; return s; }      // the unit on its own hotspot; set once at start
+
 struct Shared {
   std::mutex mu;
   std::string state = "{}";
@@ -54,6 +56,7 @@ struct Shared {
   std::string version;                                  // set once at boot
   std::atomic<int> join{0};                             // Wi-Fi set-up: 0 nothing sent, 1 joining, 2 failed, 3 connected
   std::atomic<uint32_t> join_at{0};
+  std::string ip;                                       // address on the home network, under mu
   std::atomic<uint32_t> used{0};                        // v0.15.1: last request, for Wi-Fi power saving
   const uint8_t *fb = nullptr; size_t fb_len = 0;       // the screen's frame buffer, for GET /shot
   std::deque<std::pair<std::string, std::string>> q;   // pending setting changes
@@ -103,8 +106,12 @@ class Handler : public AsyncWebHandler {
     if (u == "/firmware") { page_(req, FIRMWARE, sizeof(FIRMWARE) - 1); return; }
     if (u == "/fw-version") { req->send(200, "text/plain", sh().version.c_str()); return; }
     if (u == "/setup-state") {
-      char j[128]; snprintf(j, sizeof(j), "{\"st\":%d,\"hn\":\"%s\"}", sh().join.load(), App.get_name().c_str());
-      req->send(200, "application/json", j); return;
+      std::string ip; { std::lock_guard<std::mutex> l(sh().mu); ip = sh().ip; }
+      char j[160]; snprintf(j, sizeof(j), "{\"st\":%d,\"hn\":\"%s\",\"ip\":\"%s\"}", sh().join.load(), App.get_name().c_str(), ip.c_str());
+      auto *r = req->beginResponse(200, "application/json", std::string(j));
+      r->addHeader("Cache-Control", "no-store");
+      r->addHeader("Access-Control-Allow-Origin", "*");      // the set-up page asks again from the home network
+      req->send(r); return;
     }
     if (u == "/setup") { page_(req, SETUP, sizeof(SETUP) - 1); return; }      // to look at it without the hotspot
 #ifdef USE_CAPTIVE_PORTAL
@@ -112,7 +119,9 @@ class Handler : public AsyncWebHandler {
     if (cp != nullptr && cp->is_active()) {
       if (u == "/config.json") { cp->handle_config(req); return; }
       if (u == "/wifisave") { sh().join_at = millis(); sh().join = 1; cp->handle_wifisave(req); return; }
-      page_(req, SETUP, sizeof(SETUP) - 1);    // also the address phones ask for to find a set-up page, so it opens by itself
+      if (u == "/") { page_(req, SETUP, sizeof(SETUP) - 1); return; }
+      if (u == "/favicon.ico") { req->send(404, "text/plain", ""); return; }
+      req->redirect(setup_url());              // the addresses phones ask for to test a network: a redirect makes them offer to sign in
       return;
     }
 #endif

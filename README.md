@@ -147,6 +147,10 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
   The phone gets a set-up page made for this unit, which says when a password is wrong. Once
   connected, a second QR code opens the readings. With no Wi-Fi it still measures; the clock then
   needs the RTC coin cell.
+- **Sign-in message on phones** (v0.20.0): after joining the hotspot, a phone offers "Sign in to
+  network", as in a hotel. For this the hotspot uses 4.3.2.1 (`setup_ip`), because newer Android
+  phones ignore a set-up page at a private address. On Android, the network's "Manage router" opens
+  the same page. The unit shows its IP address instead of the slower `.local` name.
 - **Update page** (v0.9.1): `/firmware` on the unit installs a new version from a file, with no
   ESPHome needed. It takes the build's `firmware.ota.bin` and checks that the file is for this unit
   before sending it. There is no password, so anyone on the same network can use it.
@@ -176,8 +180,8 @@ later. Files: [`nu-aqi-desk.yaml`](nu-aqi-desk.yaml), [`nu_desk.h`](nu_desk.h),
   weather. US ZIP codes are looked up at Zippopotam.us, other places at Open-Meteo.
 - Light, dark or automatic theme, 12/24-hour clock, night dimming, a screensaver that moves so the
   panel does not burn in, Forget Wi-Fi and Factory reset with a second confirmation.
-- Factory reset asks whether to keep or delete the photos (v0.19.0). This choice has not been tried
-  with a real reset yet.
+- Factory reset asks whether to keep or delete the photos (v0.19.0). Keeping them is
+  tested on a real unit; deleting them is not yet.
 - A hidden expert page (hold the version line in Settings; click it 5 times on the web page, which
   counts down the clicks) has corrections for each reading and the CO2 fresh-air calibration.
 - **Device info** (v0.10.0): expert mode lists the firmware, chip, memory, sensor serial number,

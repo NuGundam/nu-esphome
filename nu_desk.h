@@ -188,7 +188,7 @@ static const uint32_t THEME[][2] = {
   {0xE6EDF3, 0x17202B}, {0xB8C2CF, 0x3A4553}, {0x8B98A9, 0x566272}, {0x6B7789, 0x647080}, {0x3A4556, 0x7A8696},   // text
   {0x3D8BFD, 0x1F6FE0}, {0x5DADE2, 0x2478AD},                                               // accent, comfort
   {0x2ECC71, 0x178044}, {0x9BD13A, 0x557E0E}, {0xF4C430, 0x8F6800}, {0xF39C12, 0xB05A00}, {0xE74C3C, 0xCB3324}, {0x9B59B6, 0x7E3F98},
-  {0x68D391, 0x1B7F47}, {0xF0C060, 0x8A6500}, {0xF0A050, 0xA85600}, {0xE87C6E, 0xC23B2B}, {0xC084FC, 0x7C3FC4},   // bands (v0.11.0)
+  {0x68D391, 0x1B7F47}, {0xF0C060, 0xA87400}, {0xF0A050, 0xBC5A00}, {0xE87C6E, 0xC23B2B}, {0xC084FC, 0x7C3FC4},   // bands (v0.11.0)
   {0x5AA6E8, 0x1D6DB5}, {0x74B9E8, 0x2473A6}, {0x90B8D8, 0x4A6F8E}, {0x8FD0A8, 0x3B7A55}, {0xE8704A, 0xBF4418},
 };
 inline bool &theme_light() { static bool l = false; return l; }
@@ -196,6 +196,17 @@ inline uint32_t swap_col(uint32_t c, bool light) {
   for (auto &p : THEME) if (p[light ? 0 : 1] == c) return p[light ? 1 : 0];
   return c;
 }
+// v0.20.1: ring, tile borders, graph line and scale colours in the light theme. The light partners above are dark enough
+// for small text, but over a large area the yellow one looks brown.
+static const uint32_t FILL[][2] = {
+  {0x68D391, 0x34B36B}, {0xF0C060, 0xE8AC10}, {0xF0A050, 0xEE8420}, {0xE87C6E, 0xE0574A}, {0xC084FC, 0xA866E8},
+  {0x5AA6E8, 0x3F93DF}, {0x74B9E8, 0x4FA3DB}, {0x90B8D8, 0x6FA0C6}, {0x8FD0A8, 0x62B585}, {0xE8704A, 0xE4602F},
+};
+inline uint32_t swap_fill(uint32_t c, bool light) {
+  for (auto &p : FILL) if (p[light ? 0 : 1] == c) return p[light ? 1 : 0];
+  return swap_col(c, light);
+}
+inline lv_color_t thf(uint32_t dark) { return lv_color_hex(theme_light() ? swap_fill(dark, true) : dark); }
 inline lv_color_t th(uint32_t dark) { return lv_color_hex(theme_light() ? swap_col(dark, true) : dark); }
 
 // colours the yaml leaves to LVGL's own theme: name them once (dark) so the swap can find them
@@ -231,7 +242,7 @@ inline void theme_walk(lv_obj_t *o, bool light) {
   for (auto part : PARTS) for (auto prop : PROPS) {
     lv_style_value_t v;
     if (lv_obj_get_local_style_prop(o, prop, &v, part) != LV_STYLE_RES_FOUND) continue;
-    uint32_t c = lv_color_to_u32(v.color) & 0xFFFFFF, n = swap_col(c, light);
+    uint32_t c = lv_color_to_u32(v.color) & 0xFFFFFF, n = prop == LV_STYLE_BORDER_COLOR || prop == LV_STYLE_ARC_COLOR ? swap_fill(c, light) : swap_col(c, light);
     if (n == c) continue;
     v.color = lv_color_hex(n);
     lv_obj_set_local_style_prop(o, prop, v, part);
@@ -492,7 +503,7 @@ inline void scale_bar(lv_obj_t *box, int m, float cur, int un, int which = 0) { 
       int x0 = i == 0 ? 0 : X(s.s[i - 1].to) + 1, x1 = i == s.n ? W : X(s.s[i].to) - 1;
       lv_obj_t *o = lv_obj_create(box); lv_obj_remove_style_all(o);
       lv_obj_set_pos(o, x0, 6); lv_obj_set_size(o, x1 - x0 < 2 ? 2 : x1 - x0, 12);
-      lv_obj_set_style_bg_color(o, lv_color_hex(s.s[i].col), 0); lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+      lv_obj_set_style_bg_color(o, thf(s.s[i].col), 0); lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
       lv_obj_set_style_radius(o, 3, 0);
       if (i == s.n) break;
       char b[12]; fmt_edge(b, sizeof(b), m, s.s[i].to, un);
@@ -530,7 +541,7 @@ inline void band_list(lv_obj_t *box, int m, int band, int un) {
     if (i == 0) snprintf(r, sizeof(r), "< %s", b); else if (i == s.n) snprintf(r, sizeof(r), "%s +", a); else snprintf(r, sizeof(r), "%s-%s", a, b);
     lv_obj_t *c = lv_obj_create(box); lv_obj_remove_style_all(c);
     lv_obj_set_pos(c, 0, y + 3); lv_obj_set_size(c, 14, 14); lv_obj_set_style_radius(c, 3, 0);
-    lv_obj_set_style_bg_color(c, lv_color_hex(s.s[i].col), 0); lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(c, thf(s.s[i].col), 0); lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
     text(22, y, 142, &lv_font_montserrat_18, s.s[i].col, s.s[i].name);
     text(166, y, 96, &lv_font_montserrat_18, i == band ? 0xE6EDF3 : 0x8B98A9, r);
     int h = text(264, y + 1, 168, &lv_font_montserrat_16, i == band ? 0xE6EDF3 : 0x8B98A9, s.s[i].note);
@@ -626,7 +637,7 @@ inline void size_list(lv_obj_t *box, const float *v, bool full) {
         for (int k = 0; k < 5; k++) {                      // the scale: five equal parts, so every number is readable
           lv_obj_t *p = lv_obj_create(box); lv_obj_remove_style_all(p);
           lv_obj_set_pos(p, k * 87, y + 4); lv_obj_set_size(p, 84, 10); lv_obj_set_style_radius(p, 3, 0);
-          lv_obj_set_style_bg_color(p, lv_color_hex(band_col(M_PM, k)), 0); lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+          lv_obj_set_style_bg_color(p, thf(band_col(M_PM, k)), 0); lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
           if (k == 4) break;
           char n[12]; snprintf(n, sizeof(n), "%g", SIZE_EDGE[i][k]);
           text(k * 87 + 65, y + 18, 42, &lv_font_montserrat_14, th(0x8B98A9), n, LV_TEXT_ALIGN_CENTER);
@@ -656,7 +667,7 @@ inline void size_list(lv_obj_t *box, const float *v, bool full) {
   if (full) set_text(mix, size_mix(v));
   else { char b[64]; snprintf(b, sizeof(b), "Matters most now: %s. Tap for sources >", SIZES[pm_lead()].name); set_text(mix0, b); }
 }
-// the same table for the browser page (GET /scale): b = [end, dark colour, light colour, name, note]
+// the same table for the browser page (GET /scale): b = [end, dark colour, light text colour, name, note, light fill colour]
 inline std::string scale_json() {
   std::string s = "["; char b[64];
   auto q = [&](const char *t) { s += '"'; s += t; s += '"'; };       // the texts hold no quotes or backslashes
@@ -666,7 +677,7 @@ inline std::string scale_json() {
     q(c.what); s += ",\"r\":["; q(rec_text(m, 0)); s += ','; q(rec_text(m, 1)); s += "],\"sn\":"; q(c.sensor); s += ",\"b\":[";
     for (int i = 0; i <= c.n; i++) {
       snprintf(b, sizeof(b), "%s[%g,%u,%u,", i ? "," : "", c.s[i].to, (unsigned) c.s[i].col, (unsigned) swap_col(c.s[i].col, true)); s += b;
-      q(c.s[i].name); s += ','; q(c.s[i].note); s += ']';
+      q(c.s[i].name); s += ','; q(c.s[i].note); s += ',' + std::to_string((unsigned) swap_fill(c.s[i].col, true)) + ']';
     }
     s += "]";
     if (m == M_PM) {

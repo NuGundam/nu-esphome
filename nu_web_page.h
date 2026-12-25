@@ -42,7 +42,7 @@ h2{font-size:16px;font-weight:600;margin:0 0 8px}
 #pmz{margin:12px 0 16px}#pmz h3{font-size:15px;margin:0 0 4px}.pz{border-top:1px solid var(--line);padding:8px 0;font-size:14px}.pz div{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.pz b{font-size:17px;min-width:58px}.pz span:last-child{margin-left:auto;font-size:17px;font-variant-numeric:tabular-nums}.pz p{margin:2px 0 0}.pz .zb{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;position:relative;margin:8px 0 2px;font-size:12px;color:var(--mut)}.pz .zb i{height:10px;border-radius:3px;margin-bottom:18px;position:relative}.pz .zb i em{position:absolute;top:12px;right:-1px;transform:translateX(50%);font-style:normal}.pz .zb u{position:absolute;top:-4px;width:4px;height:18px;border-radius:2px;background:var(--txt);margin-left:-2px}.pz .zn{margin:0}.pz .zn i{height:auto;margin:0;font-style:normal;text-align:center}.pz p+p{color:var(--mut)}
 @media(max-width:560px){.pz div>span:nth-child(2){order:3;flex-basis:100%;margin-top:-6px}}
 #guide h3{font-size:15px;margin:14px 0 2px}#guide p{margin:0;color:var(--mut);font-size:14px}
-:root{--l0:#68D391;--l1:#F0C060;--l2:#F0A050;--l3:#E87C6E;--l4:#C084FC}.light{--l0:#1B7F47;--l1:#8A6500;--l2:#A85600;--l3:#C23B2B;--l4:#7C3FC4}
+:root{--l0:#68D391;--l1:#F0C060;--l2:#F0A050;--l3:#E87C6E;--l4:#C084FC}.light{--l0:#1B7F47;--l1:#A87400;--l2:#BC5A00;--l3:#C23B2B;--l4:#7C3FC4}
 #xp input{background:var(--bg);color:var(--txt);border:1px solid var(--g1);border-radius:8px;padding:8px;width:110px;font:inherit}
 #scl{margin-top:12px}.bd{display:grid;grid-template-columns:14px 116px 90px 1fr;gap:10px;align-items:baseline;padding:3px 0;font-size:14px;color:var(--mut)}.bd i{width:14px;height:14px;border-radius:3px;align-self:center}.bd b{font-weight:600}.bd em{font-style:normal}.bd.on{color:var(--txt);font-weight:600}
 #scl h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:12px 0 2px}#scl p{margin:0;font-size:14px}
@@ -134,9 +134,10 @@ select{background:var(--bg);color:var(--txt);border:1px solid var(--line);border
 </main>
 <script>
 const hx=a=>a.map(c=>'#'+c.toString(16).padStart(6,'0'));
-const COLD=hx([0x68D391,0xF0C060,0xF0A050,0xE87C6E,0xC084FC,0xC084FC]),COLL=hx([0x1B7F47,0x8A6500,0xA85600,0xC23B2B,0x7C3FC4,0x7C3FC4]);
-let COL=COLD;const FILL=COLD;
-function theme(l){document.documentElement.classList.toggle('light',l);COL=l?COLL:COLD;WARM=l?'#1F6FE0':'#3D8BFD';CMF=l?'#2478AD':'#5DADE2';try{localStorage.l=l?1:0}catch(e){}}
+const COLD=hx([0x68D391,0xF0C060,0xF0A050,0xE87C6E,0xC084FC,0xC084FC]),COLL=hx([0x1B7F47,0xA87400,0xBC5A00,0xC23B2B,0x7C3FC4,0x7C3FC4]);
+const FILD=COLD,FILL_L=hx([0x34B36B,0xE8AC10,0xEE8420,0xE0574A,0xA866E8,0xA866E8]);let COL=COLD,FILL=FILD;
+const fl=q=>hx([document.documentElement.classList.contains("light")&&q[5]||q[1]])[0];      // a band's colour for areas and lines
+function theme(l){document.documentElement.classList.toggle('light',l);COL=l?COLL:COLD;FILL=l?FILL_L:FILD;WARM=l?'#1F6FE0':'#3D8BFD';CMF=l?'#2478AD':'#5DADE2';try{localStorage.l=l?1:0}catch(e){}}
 let WARM,CMF;try{theme(localStorage.l==1)}catch(e){theme(false)}
 const NAMES=['Excellent','Good','Moderate','Sensitive','Unhealthy','Very unhealthy'];
 const M=[['CO2','ppm',0],['PM2.5','µg/m³',1],['VOC','index',0],['NOx','index',0],['Temperature','',1],['Humidity','%',0],['Abs. humidity','g/m³',1],['Dew point','',1],['Air quality','of 100',0]];
@@ -169,7 +170,7 @@ if(!busy.sv)document.querySelectorAll('[data-b]').forEach(c=>{c.checked=!!(st.sv
 [['s_units',st.units],['s_night',st.night],['s_na',st.na],['s_theme',st.theme],['s_clock',st.clock],['s_saver',st.saver]].forEach(([id,v])=>{if(!busy[id])$(id).selectedIndex=v});
 [['s_day',st.day],['s_nb',st.nightb]].forEach(([id,v])=>{if(!busy[id]){$(id).value=v;$(id+'_o').textContent=Math.round(v)+' %'}});
 $('s_now').textContent=S.br==null?'--':S.br<1?'Off, tap the screen to wake it':S.br+' %'+(S.bn?' (night)':'');
-$('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+(S.hn?' · '+S.hn+'.local':'')+' · up '+Math.floor(S.up/3600)+' h';
+$('inf').textContent='Nu-AQI Desk v'+S.ver+' · Wi-Fi '+S.ssid+(S.rssi==null?'':', '+sig(S.rssi)+' signal')+' · '+S.ip+' · up '+Math.floor(S.up/3600)+' h';
 {const n=S.nm||'';$('nmh').hidden=!n;$('nmh').textContent=n;document.title=n?n+' - Nu-AQI':'Nu-AQI '+(S.hn||'').slice(-4).toUpperCase();if(!busy.nm&&document.activeElement!==$('nm')&&$('nm').value==NM){$('nm').value=n;NM=n}
 $('tzt').textContent='Time zone: '+(S.tz||'Pacific').replace(/_/g,' ')+(S.tz?'.':'. Set your town under Weather to use yours.')}
 if(S.mold){$('mold').textContent='Mold watch: '+MOLD[S.mold[0]]+' · damp for '+S.mold[1]+' h in the last day';$('mold').style.color=S.mold[0]?COL[S.mold[0]+1]:''}
@@ -242,13 +243,13 @@ $('rw').onclick=()=>ask('wifi');$('ra').onclick=()=>ask('all');$('ry').onclick=r
 document.querySelectorAll('[data-b]').forEach(c=>c.onchange=()=>{busy.sv=1;let m=0;document.querySelectorAll('[data-b]').forEach(x=>{if(x.checked)m|=+x.dataset.b});setk('sv',m);setTimeout(()=>{busy.sv=0;poll()},600)});
 function edge(i,v){v=shown(i,v);return Math.abs(v)>=20||v==Math.round(v)?Math.round(v):v.toFixed(1)}
 const U=t=>t.replace(/ug\/m3/g,'µg/m³').replace(/g\/m3/g,'g/m³').replace(/\+\/-/g,'±');
-function BC(i,k){return SC&&SC[i]&&k>=0&&SC[i].b[k]?hx([SC[i].b[k][1]])[0]:''}
+function BC(i,k){return SC&&SC[i]&&k>=0&&SC[i].b[k]?fl(SC[i].b[k]):''}
 let BK='';
 function bands(s){                                  // name, range and meaning of each colour
 const li=document.documentElement.classList.contains('light'),k=S?S.ml[sel]:-1,key=[sel,k,S&&S.un,li].join();if(key==BK)return;BK=key;
 const box=$('scl');box.textContent='';
 const el=(t,c,p)=>{const e=document.createElement(t);if(c!=null)e.textContent=c;(p||box).appendChild(e);return e};
-s.b.forEach((q,i)=>{const r=el('div');r.className='bd'+(i==k?' on':'');el('i',null,r).style.background=hx([q[1]])[0];
+s.b.forEach((q,i)=>{const r=el('div');r.className='bd'+(i==k?' on':'');el('i',null,r).style.background=fl(q);
 el('b',q[3],r).style.color=hx([q[li?2:1]])[0];const a=i&&edge(sel,s.b[i-1][0]),z=edge(sel,q[0]);
 el('span',i==0?'< '+z:i==s.b.length-1?'≥ '+a:a+'–'+z,r);el('em',q[4],r)});
 [['Recommended',s.r[S&&S.un==1?1:0]],['Sensor',s.sn]].forEach(x=>{el('h3',x[0]);el('p',U(x[1]))});
@@ -261,7 +262,7 @@ el('h3','Particle sizes');el('p',S&&S.zm||'').className='info';const nm=el('div'
 s.pm.forEach((q,i)=>{const r=el('div');r.className='pz';const h=el('div',null,r);el('b',q[0],h);el('span','Concern: '+q[1],h).className='info';
 const v=S&&S.pz?S.pz[i]:null,E=q[4],bc=k=>hx([s.b[k][li?2:1]])[0];let k=0;while(k<4&&v>E[k])k++;
 const w=el('span',(v==null?'--':v.toFixed(1))+' µg/m³'+(v==null?'':', '+s.b[k][3]),h);if(v!=null)w.style.color=bc(k);
-const z=el('div',null,r);z.className='zb';for(let j=0;j<5;j++){const c=el('i',null,z);c.style.background=hx([s.b[j][1]])[0];if(j<4)el('em',E[j],c)}
+const z=el('div',null,r);z.className='zb';for(let j=0;j<5;j++){const c=el('i',null,z);c.style.background=fl(s.b[j]);if(j<4)el('em',E[j],c)}
 if(v!=null){const a=k?E[k-1]:0,e=k<4?E[k]:2*E[3]-E[2];el('u',null,z).style.left=(k+Math.max(0,Math.min(1,(v-a)/(e-a))))*20+'%'}
 const y=el('p',null,r);if(S&&S.pl==i)el('strong','Matters most now. ',y);y.append(q[2]);el('p','From: '+q[3],r)});
 el('div',s.pn).className='info'}
@@ -270,7 +271,7 @@ sizes();
 const b=$('scb'),nb=$('scn');b.textContent='';nb.textContent='';if(!SC||!SC[sel])return;
 const s=SC[sel],P=v=>Math.max(0,Math.min(100,(v-s.lo)/(s.hi-s.lo)*100));
 s.b.forEach((q,i)=>{const a=i?P(s.b[i-1][0]):0,last=i==s.b.length-1,z=last?100:P(q[0]),d=document.createElement('i');
-d.style.cssText='left:'+a+'%;width:calc('+(z-a)+'% - 2px);background:'+hx([q[1]])[0];b.appendChild(d);
+d.style.cssText='left:'+a+'%;width:calc('+(z-a)+'% - 2px);background:'+fl(q);b.appendChild(d);
 if(!last){const t=document.createElement('span');t.style.left=z+'%';t.textContent=edge(sel,q[0]);nb.appendChild(t)}});
 const cur=S?S.m[sel]:null;if(cur!=null){const m=document.createElement('b');m.style.left=P(cur)+'%';b.appendChild(m)}
 bands(s);
@@ -479,6 +480,7 @@ button.go{background:#1f6fe0;border-color:#1f6fe0;color:#fff;font-weight:600;mar
 </style></head><body><main><div class="logo">Nu-AQI</div>
 <div id="form"><h1>Connect the unit to your Wi-Fi</h1>
 <p>Pick your home network and type its password. If the phone warns that this network has no internet, stay connected.</p>
+<p>Closed this page by accident? Tap the phone's <b>Sign in to network</b> message, or on Android open the details of this Wi-Fi and tap <b>Manage router</b>.</p>
 <section><div id="nets"><p>Looking for networks...</p></div>
 <label for="ss">Network name</label><input id="ss" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
 <label for="pw">Wi-Fi password</label><input id="pw" type="password" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -487,10 +489,10 @@ button.go{background:#1f6fe0;border-color:#1f6fe0;color:#fff;font-weight:600;mar
 <p>Wi-Fi sets the clock and adds the weather and this unit's web page. The readings also work without it: close this page and press Back on the unit.</p>
 <p><a href="/firmware">Update firmware</a></p></div>
 <div id="wait" hidden><h1 id="wh"></h1><section><p id="wt"></p>
-<ol id="next"><li>This window may close by itself. That is normal.</li><li>Check that your phone is back on your own Wi-Fi.</li><li>Scan the new code on the unit's screen, or open <a id="hl" href="/">its web address</a>, to see the readings.</li></ol>
+<ol id="next"><li>This window may close by itself. That is normal.</li><li>Check that your phone is back on your own Wi-Fi.</li><li>Scan the new code on the unit's screen to see the readings. The address is written below the code.</li></ol>
 <button id="again">Try another network or password</button></section></div></main><script>
 const $=i=>document.getElementById(i);let T=0,P=0,t0=0,HN='';
-function host(j){if(j.hn&&!HN){HN='http://'+j.hn+'.local/';$('hl').href=HN;$('hl').textContent=j.hn+'.local'}}
+function host(j){if(j.hn&&!HN)HN='http://'+j.hn+'.local/'}
 fetch('/setup-state',{cache:'no-store'}).then(r=>r.json()).then(host).catch(()=>{});
 function pick(s,lock){$('ss').value=s;[...document.querySelectorAll('.net')].forEach(b=>b.classList.toggle('on',b.dataset.s==s));if(lock)$('pw').focus()}
 async function scan(){
@@ -516,11 +518,12 @@ $('wt').textContent='The unit is connecting now. This takes up to half a minute.
 async function check(){
 try{const r=await fetch('/setup-state',{cache:'no-store',signal:AbortSignal.timeout(2000)}),j=await r.json();host(j);
 if(j.st==2){clearInterval(P);$('next').hidden=true;$('wh').textContent='Could not connect';$('wt').textContent='Check the password and that the network is 2.4 GHz, then try again.';return}
-if(j.st==3){clearInterval(P);location.href='/';return}
+if(j.st==3){clearInterval(P);if(j.ip)location.href='http://'+j.ip+'/';return}
 return}catch(e){}
 if(Date.now()-t0<8000)return;
 $('wh').textContent='Almost done';$('wt').textContent='The set-up network has closed, so the unit is probably connected. Its screen shows the result.';
-if(HN)try{await fetch(HN+'state',{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout(2000)});clearInterval(P);location.href=HN}catch(e){}
+// the name only serves to ask for the address: names can be slow on a home network
+if(HN)try{const j=await(await fetch(HN+'setup-state',{cache:'no-store',signal:AbortSignal.timeout(2000)})).json();if(j.ip){clearInterval(P);location.href='http://'+j.ip+'/'}}catch(e){}
 }
 $('again').onclick=()=>{clearInterval(P);$('wait').hidden=true;$('form').hidden=false;scan()};
 scan();
